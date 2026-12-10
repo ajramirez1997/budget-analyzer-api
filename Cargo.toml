@@ -1,0 +1,37 @@
+[package]
+name = "rust-api-starter"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[lib]
+name = "rust_api_starter"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rust-api-starter"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+argon2 = "0.5"
+axum = "0.8"
+dotenvy = "0.15"
+governor = "0.6"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+rust_decimal = { version = "1", features = ["serde", "serde-with-str"] }
+sqlx = { version = "0.8", default-features = false, features = ["derive", "migrate", "postgres", "runtime-tokio-rustls", "rust_decimal", "time", "uuid"] }
+thiserror = "2"
+time = { version = "0.3", features = ["serde"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "limit", "request-id", "set-header", "timeout", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+utoipa = { version = "5", features = ["time", "uuid"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+validator = { version = "0.20", default-features = false }

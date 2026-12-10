@@ -1,0 +1,46 @@
+   Compiling rust-api-starter v0.1.0 (C:\Projects\budget-analyzer\budget-tracker-rust)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 52.14s
+     Running unittests src\lib.rs (target\debug\build\rust-api-starter/29064809bee78b3f\out\rust_api_starter-29064809bee78b3f.exe)
+
+running 6 tests
+test config::settings::tests::cors_origins_are_exact_and_production_requires_https ... ok
+test dto::auth::tests::registration_requires_a_valid_email_and_long_password ... ok
+test dto::auth::tests::reset_tokens_must_be_fixed_length_hex ... ok
+test services::authorization::tests::ownership_check_hides_other_users_resources ... ok
+test services::authorization::tests::role_check_denies_non_admin_users ... ok
+test dto::auth::tests::registration_accepts_a_trimmed_multibyte_name ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\migrate.rs (target\debug\build\rust-api-starter/c50dcd9a71e9f230\out\migrate-c50dcd9a71e9f230.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (target\debug\build\rust-api-starter/1490deddce35f5a6\out\rust_api_starter-1490deddce35f5a6.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\auth_api.rs (target\debug\build\rust-api-starter/60bf3d77c61a554c\out\auth_api-60bf3d77c61a554c.exe)
+
+running 1 test
+test authentication_security_and_documentation_contract ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.76s
+
+     Running tests\budget_api.rs (target\debug\build\rust-api-starter/820305dca68a550a\out\budget_api-820305dca68a550a.exe)
+
+running 1 test
+test budget_categories_transactions_and_dashboard_contract ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.45s
+
+   Doc-tests rust_api_starter
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

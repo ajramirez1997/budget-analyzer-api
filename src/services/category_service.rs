@@ -9,7 +9,7 @@ use crate::{
     },
     errors::AppError,
     models::budget::BudgetCategory,
-    repositories::category_repository,
+    repositories::{category_repository, recurring_repository},
     services::presenters,
 };
 
@@ -68,14 +68,25 @@ pub async fn update(
     Ok(presenters::category_response(&category))
 }
 
-/// Deletes an owned category, archiving it instead when transactions reference it;
-/// the response reports whether it was archived.
+/// Deletes an owned category, archiving it instead when transactions or an
+/// active recurring rule reference it; the response reports whether it was
+/// archived.
 pub async fn delete(
     pool: &PgPool,
     user_id: Uuid,
     category_id: Uuid,
 ) -> Result<CategoryDeleteData, AppError> {
     ensure_owned(pool, user_id, category_id).await?;
+    if recurring_repository::count_for_category(pool, category_id).await? > 0 {
+        return Err(AppError::Validation(BTreeMap::from([(
+            "category".to_owned(),
+            vec![
+                "A recurring rule uses this category. Pause the rule or switch it to \
+                 another category first."
+                    .to_owned(),
+            ],
+        )])));
+    }
     if category_repository::has_transactions(pool, category_id).await? {
         category_repository::archive_owned(pool, user_id, category_id).await?;
         return Ok(CategoryDeleteData { archived: true });

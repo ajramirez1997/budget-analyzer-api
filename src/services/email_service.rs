@@ -54,6 +54,42 @@ fn frontend_link(settings: &Settings, path: &str, token: &str) -> Result<String,
     Ok(format!("{origin}/{path}?token={token}"))
 }
 
+/// Sends the recurring-expense reminder. Failures are logged and swallowed by
+/// the caller: the in-app reminder is already recorded, so a missed email must
+/// never break the scheduler.
+pub async fn send_recurring_reminder(
+    settings: &Settings,
+    recipient: &str,
+    user_name: &str,
+    rule_name: &str,
+    amount: &str,
+    due_date: &time::Date,
+    kind: &str,
+) {
+    let subject = if kind == "due" {
+        format!("Due today: {rule_name}")
+    } else {
+        format!("Coming up: {rule_name}")
+    };
+    let timing = if kind == "due" {
+        "is due today"
+    } else {
+        "is due in the next few days"
+    };
+    let body = format!(
+        "Hi {user_name},\n\nYour recurring expense \"{rule_name}\" ({amount}) {timing} \
+         ({}-{:02}-{:02}).\nIt will be recorded automatically in Budget Analyzer.\n\n\
+         You can pause or skip this recurring rule any time in the app.",
+        due_date.year(),
+        u8::from(due_date.month()),
+        due_date.day()
+    );
+
+    if let Err(error) = send(settings, recipient, &subject, &body).await {
+        tracing::warn!(error = %error, "recurring reminder email not delivered");
+    }
+}
+
 /// Delivers an email over SMTP, using implicit TLS on port 465 and STARTTLS
 /// otherwise; `ServiceUnavailable` when SMTP is not configured or delivery fails.
 async fn send(

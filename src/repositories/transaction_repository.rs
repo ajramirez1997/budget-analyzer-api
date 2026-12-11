@@ -110,6 +110,40 @@ pub async fn find_by_id(pool: &PgPool, id: Uuid) -> Result<Option<Transaction>, 
     .map_err(AppError::from)
 }
 
+/// Looks for the user's most recent transaction with the same merchant
+/// (case-insensitive on the trimmed name), date, and amount — the duplicate
+/// guard for receipt confirmation. Merchant matching treats `None` and empty
+/// strings as equivalent so unnamed-merchant receipts are still compared.
+pub async fn find_duplicate(
+    pool: &PgPool,
+    user_id: Uuid,
+    merchant_name: Option<&str>,
+    transaction_date: Date,
+    amount: Decimal,
+) -> Result<Option<Uuid>, AppError> {
+    let normalized_merchant = merchant_name
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_lowercase)
+        .unwrap_or_default();
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM transactions \
+         WHERE user_id = $1 \
+           AND transaction_date = $2 \
+           AND amount = $3 \
+           AND COALESCE(lower(trim(merchant_name)), '') = $4 \
+         ORDER BY created_at DESC, id DESC \
+         LIMIT 1",
+    )
+    .bind(user_id)
+    .bind(transaction_date)
+    .bind(amount)
+    .bind(normalized_merchant)
+    .fetch_optional(pool)
+    .await
+    .map_err(AppError::from)
+}
+
 /// Owner-scoped lookup: the WHERE clause includes `user_id`, so another user's
 /// transaction is never returned.
 pub async fn find_owned(
@@ -202,19 +236,26 @@ pub async fn item_price_history(
     .map_err(AppError::from)
 }
 
-/// Sums a budget's transaction amounts and counts them in one query, treating
-/// a budget without spend as `(0, 0)`.
-pub async fn total_for_budget(
+/// Sums a budget's transaction amounts and counts them within an inclusive
+/// date window, treating a window without spend as `(0, 0)`. The dashboard
+/// passes the current calendar month because the spending budget is a monthly
+/// concept.
+pub async fn total_for_budget_between(
     pool: &PgPool,
     user_id: Uuid,
     budget_id: Uuid,
+    from: Date,
+    to: Date,
 ) -> Result<(Decimal, i64), AppError> {
     let row = sqlx::query_as::<_, (Decimal, i64)>(
         "SELECT COALESCE(SUM(amount), 0), COUNT(*) FROM transactions \
-         WHERE user_id = $1 AND budget_id = $2",
+         WHERE user_id = $1 AND budget_id = $2 \
+         AND transaction_date >= $3 AND transaction_date <= $4",
     )
     .bind(user_id)
     .bind(budget_id)
+    .bind(from)
+    .bind(to)
     .fetch_one(pool)
     .await
     .map_err(AppError::from)?;

@@ -38,6 +38,7 @@ impl std::fmt::Display for Environment {
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct Settings {
     pub environment: Environment,
     pub host: String,
@@ -52,7 +53,7 @@ pub struct Settings {
     pub smtp: Option<SmtpSettings>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct SmtpSettings {
     pub host: String,
     pub port: u16,

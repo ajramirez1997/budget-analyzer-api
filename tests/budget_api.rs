@@ -812,10 +812,13 @@ async fn budget_categories_transactions_and_dashboard_contract() {
     assert_eq!(dashboard["data"]["budget"]["id"], groceries_budget_id);
     assert_eq!(dashboard["data"]["budget"]["name"], "Weekly Groceries");
     assert_eq!(dashboard["data"]["summary"]["spending_limit"], "26000.00");
-    assert_eq!(dashboard["data"]["summary"]["total_expenses"], "3035.48");
-    assert_eq!(dashboard["data"]["summary"]["average_expense"], "758.87");
-    assert_eq!(dashboard["data"]["summary"]["remaining_budget"], "22964.52");
-    assert_eq!(dashboard["data"]["summary"]["utilization"], 11.7);
+    // Summary figures and utilization are scoped to the current calendar
+    // month (the spending budget is a monthly concept), so the February
+    // transaction does not count here.
+    assert_eq!(dashboard["data"]["summary"]["total_expenses"], "2935.48");
+    assert_eq!(dashboard["data"]["summary"]["average_expense"], "978.49");
+    assert_eq!(dashboard["data"]["summary"]["remaining_budget"], "23064.52");
+    assert_eq!(dashboard["data"]["summary"]["utilization"], 11.3);
     assert_eq!(dashboard["data"]["summary"]["status"], "normal");
 
     // The monthly series tracks the spending trajectory, oldest first, with
@@ -1257,8 +1260,11 @@ async fn dashboard_range_filters_scope_the_charts() {
     assert_series(&six_month_response, &expected_series(six_month_keys));
 
     // Week: Monday of the current week through today, one bucket per day.
+    // The week window covers the full calendar week (Monday through Sunday),
+    // with future days projected at zero.
     let week_start = today - Duration::days(i64::from(today.weekday().number_days_from_monday()));
-    let week_keys: Vec<String> = (0..=i64::from(today.weekday().number_days_from_monday()))
+    let week_end = week_start + Duration::days(6);
+    let week_keys: Vec<String> = (0..=6)
         .map(|offset| day_key(week_start + Duration::days(offset)))
         .collect();
     let week_response = get_json(&router, "/api/v1/dashboard?range=week", &cookie, None).await;
@@ -1298,7 +1304,7 @@ async fn dashboard_range_filters_scope_the_charts() {
     );
     assert_eq!(
         breakdown_total(&week_response),
-        expected_breakdown(Some((week_start, today)))
+        expected_breakdown(Some((week_start, week_end)))
     );
 
     // Unknown ranges are rejected rather than silently ignored.

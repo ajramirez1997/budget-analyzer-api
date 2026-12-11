@@ -100,6 +100,11 @@ pub struct TransactionCreateRequest {
     pub notes: Option<String>,
     #[serde(default)]
     pub items: Option<Vec<TransactionItemInput>>,
+    /// Only used by receipt confirmation: set `true` to record the receipt
+    /// even when a transaction with the same merchant, date, and amount
+    /// already exists. Ignored by direct transaction creation.
+    #[serde(default)]
+    pub force: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -311,12 +316,14 @@ fn validate_transaction(
 }
 
 /// A named budget as returned by the API; money values are decimal strings.
+/// `archived_at` is set when the budget was soft-deleted in Settings.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct BudgetResponse {
     pub id: Uuid,
     pub name: String,
     pub spending_limit: String,
     pub currency: String,
+    pub archived_at: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -385,6 +392,15 @@ pub struct TransactionFormOptionsData {
     pub merchants: Vec<MerchantResponse>,
 }
 
+/// Selectable budgets, active categories, and saved merchants for the
+/// receipt review form.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReceiptFormOptionsData {
+    pub budgets: Vec<BudgetResponse>,
+    pub categories: Vec<CategoryResponse>,
+    pub merchants: Vec<MerchantResponse>,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ItemPriceResponse {
     pub merchant_name: Option<String>,
@@ -407,6 +423,177 @@ pub struct CategoryDeleteData {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CategoryIconsData {
     pub icons: Vec<&'static str>,
+}
+
+/// Creates a recurring expense rule. The cadence's parameters are required
+/// for the selected cadence and omitted for the others.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecurringCreateRequest {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default, deserialize_with = "deserialize_decimal_string")]
+    #[schema(value_type = String)]
+    pub amount: String,
+    #[serde(default)]
+    pub merchant_name: Option<String>,
+    #[serde(default)]
+    pub payment_method: Option<String>,
+    #[serde(default)]
+    pub budget_id: Option<Uuid>,
+    #[serde(default)]
+    pub budget_category_id: Option<Uuid>,
+    #[serde(default)]
+    pub cadence: String,
+    #[serde(default)]
+    pub weekday: Option<i16>,
+    #[serde(default)]
+    pub day_of_month: Option<i16>,
+    #[serde(default)]
+    pub yearly_month: Option<i16>,
+    #[serde(default)]
+    pub yearly_day: Option<i16>,
+    #[serde(default)]
+    #[schema(value_type = String)]
+    pub start_date: String,
+}
+
+/// Updates a recurring rule; changes apply from the next occurrence onward.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecurringUpdateRequest {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default, deserialize_with = "deserialize_decimal_string")]
+    #[schema(value_type = String)]
+    pub amount: String,
+    #[serde(default)]
+    pub merchant_name: Option<String>,
+    #[serde(default)]
+    pub payment_method: Option<String>,
+    #[serde(default)]
+    pub budget_id: Option<Uuid>,
+    #[serde(default)]
+    pub budget_category_id: Option<Uuid>,
+    #[serde(default)]
+    pub cadence: String,
+    #[serde(default)]
+    pub weekday: Option<i16>,
+    #[serde(default)]
+    pub day_of_month: Option<i16>,
+    #[serde(default)]
+    pub yearly_month: Option<i16>,
+    #[serde(default)]
+    pub yearly_day: Option<i16>,
+}
+
+impl ValidateRequest for RecurringCreateRequest {
+    /// Validates the shared rule fields; cadence-specific parameters are
+    /// checked by the service (they depend on the cadence name).
+    fn validate_request(&self) -> Result<(), BTreeMap<String, Vec<String>>> {
+        validate_recurring(
+            &self.name,
+            &self.amount,
+            self.budget_id,
+            self.budget_category_id,
+            &self.cadence,
+            &self.start_date,
+        )
+    }
+}
+
+impl ValidateRequest for RecurringUpdateRequest {
+    /// Same rules as creation; `start_date` is not updatable.
+    fn validate_request(&self) -> Result<(), BTreeMap<String, Vec<String>>> {
+        validate_recurring(
+            &self.name,
+            &self.amount,
+            self.budget_id,
+            self.budget_category_id,
+            &self.cadence,
+            "1970-01-01",
+        )
+    }
+}
+
+impl ValidateRequest for MoveExpensesRequest {
+    /// Requires a target budget id different from the source.
+    fn validate_request(&self) -> Result<(), BTreeMap<String, Vec<String>>> {
+        let mut errors = BTreeMap::new();
+        if self.target_budget_id.is_none() {
+            add_error(&mut errors, "target_budget_id", "Must be provided");
+        }
+        complete_validation(errors)
+    }
+}
+
+/// Shared recurring-rule field validation.
+fn validate_recurring(
+    name: &str,
+    amount: &str,
+    budget_id: Option<Uuid>,
+    category_id: Option<Uuid>,
+    cadence: &str,
+    start_date: &str,
+) -> Result<(), BTreeMap<String, Vec<String>>> {
+    let mut errors = BTreeMap::new();
+    validate_required_text("name", name, 100, &mut errors);
+    validate_decimal(
+        "amount",
+        amount,
+        Decimal::new(1, 2),
+        Some(Decimal::new(999_999_999, 2)),
+        2,
+        &mut errors,
+    );
+    if budget_id.is_none() {
+        add_error(&mut errors, "budget_id", "Must be provided");
+    }
+    if category_id.is_none() {
+        add_error(&mut errors, "budget_category_id", "Must be provided");
+    }
+    if cadence.trim().is_empty() {
+        add_error(&mut errors, "cadence", "Must be provided");
+    }
+    validate_date("start_date", start_date, &mut errors);
+    complete_validation(errors)
+}
+
+/// A recurring rule as returned by the API. The currency comes from the
+/// budget the rule posts into.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RecurringResponse {
+    pub id: Uuid,
+    pub name: String,
+    pub amount: String,
+    pub merchant_name: Option<String>,
+    pub payment_method: String,
+    pub currency: String,
+    pub budget: Option<BudgetSummary>,
+    pub category: Option<CategorySummary>,
+    pub cadence: String,
+    pub weekday: Option<i16>,
+    pub day_of_month: Option<i16>,
+    pub yearly_month: Option<i16>,
+    pub yearly_day: Option<i16>,
+    pub next_run_at: String,
+    pub is_active: bool,
+    pub needs_attention: bool,
+}
+
+/// Rules due within the reminder horizon, for the bell and dashboard strip.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct UpcomingRecurringData {
+    pub upcoming: Vec<RecurringResponse>,
+    pub overdue: Vec<RecurringResponse>,
+}
+
+/// Moves a budget's expenses into the target budget (used before deleting it).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MoveExpensesRequest {
+    #[serde(default)]
+    pub target_budget_id: Option<Uuid>,
 }
 
 /// One bucket of a budget's recorded spending for the trend chart: a month
@@ -471,6 +658,76 @@ pub struct PaginationQuery {
 pub struct ItemPriceHistoryQuery {
     pub name: Option<String>,
     pub exclude_transaction_id: Option<Uuid>,
+}
+
+/// Query parameters for listing receipts with pagination and status filter.
+#[derive(Debug, Deserialize)]
+pub struct ReceiptListQuery {
+    pub page: Option<u32>,
+    pub page_size: Option<u32>,
+    /// Filter by pipeline stage: `processing` (queued or running OCR),
+    /// `review` (extracted, waiting for the user), or a terminal state
+    /// (`confirmed`, `discarded`, `failed`).
+    pub status: Option<String>,
+}
+
+/// Response for a single receipt with OCR results and items.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReceiptResponse {
+    pub id: Uuid,
+    pub original_filename: String,
+    pub mime_type: String,
+    pub file_size_bytes: i64,
+    pub ocr_raw_text: Option<String>,
+    pub extracted_data: Option<serde_json::Value>,
+    pub status: String,
+    pub error_message: Option<String>,
+    /// The budget the uploader chose, with its resolved name for display.
+    pub budget_id: Option<Uuid>,
+    pub budget_name: Option<String>,
+    /// The uploader's expense description and notes — always authoritative
+    /// over OCR/AI-extracted values in the review form.
+    pub user_description: Option<String>,
+    pub user_notes: Option<String>,
+    pub uploaded_at: String,
+    pub processed_at: Option<String>,
+    pub reviewed_at: Option<String>,
+    pub items: Option<Vec<ReceiptItemResponse>>,
+    pub transaction_id: Option<Uuid>,
+}
+
+/// Receipt item in the response.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReceiptItemResponse {
+    pub id: Uuid,
+    pub name: String,
+    pub quantity: String,
+    pub unit_price: String,
+    pub line_total: String,
+}
+
+/// Response for uploading a receipt.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReceiptUploadResponse {
+    pub id: Uuid,
+    pub status: String,
+    pub message: String,
+}
+
+/// Response for confirming a receipt (creates transaction).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReceiptConfirmResponse {
+    pub receipt_id: Uuid,
+    pub transaction_id: Uuid,
+    pub message: String,
+}
+
+/// Response for discarding a receipt.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReceiptDiscardResponse {
+    pub receipt_id: Uuid,
+    pub status: String,
+    pub message: String,
 }
 
 impl PaginationQuery {

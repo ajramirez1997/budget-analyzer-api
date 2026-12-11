@@ -158,15 +158,19 @@ All of these require an active session; state-changing methods also require the 
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/v1/dashboard?budget_id=<uuid>` | The selected budget, summary, category breakdown, eight most recent transactions, active categories, and every available budget. `budget_id` defaults to the newest budget. |
-| `GET` | `/api/v1/budgets` | List the caller's budgets. |
+| `GET` | `/api/v1/dashboard?budget_id=<uuid>&range=year\|6m\|week` | The selected budget, current-month summary, spending trend, category breakdown, eight most recent transactions, active categories, and every available budget. `budget_id` defaults to the newest budget; `range` scopes the trend and breakdown (omitted = full zero-filled trajectory, 12-month cap). |
+| `GET` | `/api/v1/budgets` | List the caller's budgets, including archived ones (Settings view). |
 | `POST` | `/api/v1/budgets` | Create a named budget. Any number of budgets is allowed; names are unique per user. |
 | `PATCH` | `/api/v1/budgets/{budget_id}` | Update the name, spending limit, and currency. |
-| `DELETE` | `/api/v1/budgets/{budget_id}` | Delete a budget that has no transactions. |
+| `DELETE` | `/api/v1/budgets/{budget_id}` | Delete an empty budget; blocked as the user's last budget. |
+| `POST` | `/api/v1/budgets/{budget_id}/archive` | Soft-delete: hidden for 30 days, then removed when empty. |
+| `POST` | `/api/v1/budgets/{budget_id}/restore` | Restore an archived budget. |
+| `POST` | `/api/v1/budgets/{budget_id}/move-expenses` | Move every expense to the target budget and delete the emptied source. |
 | `GET` | `/api/v1/categories` | List the caller's categories. |
 | `POST` | `/api/v1/categories` | Create a category. |
 | `PATCH` | `/api/v1/categories/{category_id}` | Update a category's name, color, or icon. |
-| `DELETE` | `/api/v1/categories/{category_id}` | Archive the category when transactions still reference it; otherwise delete it. The response reports which happened. |
+| `DELETE` | `/api/v1/categories/{category_id}` | Archive the category when transactions still reference it; blocked while a recurring rule uses it. |
+| `GET` | `/api/v1/category-icons` | The curated icon catalog behind category validation and the picker. |
 | `GET` | `/api/v1/transactions?page=1&page_size=20` | One page of transactions with pagination metadata. |
 | `POST` | `/api/v1/transactions` | Record a transaction, optionally with item rows. |
 | `GET` | `/api/v1/transactions/{transaction_id}` | Retrieve one transaction with its category, budget, and items. |
@@ -174,14 +178,27 @@ All of these require an active session; state-changing methods also require the 
 | `DELETE` | `/api/v1/transactions/{transaction_id}` | Delete a transaction. |
 | `GET` | `/api/v1/transactions/form-options` | Selectable budgets, active categories, and saved merchants. |
 | `GET` | `/api/v1/transactions/item-price-history?name=Eggs` | Latest saved unit price per merchant for an item, optionally excluding the transaction being edited. |
+| `GET` | `/api/v1/recurring` | List the caller's recurring expense rules. |
+| `GET` | `/api/v1/recurring/upcoming` | Rules due within the 5-day reminder horizon plus overdue ones. |
+| `POST` | `/api/v1/recurring` | Create a recurring rule (optional merchant and payment method; `weekly`/`monthly`/`yearly` with the matching day parameters). |
+| `PATCH` | `/api/v1/recurring/{rule_id}` | Update a rule; changes apply from the next occurrence onward. |
+| `DELETE` | `/api/v1/recurring/{rule_id}` | Delete a rule without touching already-posted transactions. |
+| `POST` | `/api/v1/recurring/{rule_id}/pause` \| `/resume` | Pause or resume automatic posting. |
+| `POST` | `/api/v1/recurring/{rule_id}/skip` | Skip the current occurrence without posting. |
+| `POST` | `/api/v1/recurring/{rule_id}/run-now` | Post the current occurrence immediately. |
 
 Business rules enforced by the service layer:
 
 - Budgets are named containers and a user may keep any number of them; budget names are unique per user. Transactions reference the budget by id and store their own amount, so editing, renaming, or deleting another budget never rewrites recorded spending.
-- A transaction's category must belong to the caller and be active. Transaction dates are free-form calendar dates; budgets are no longer tied to a month.
+- Budgets can be archived (soft delete): archived budgets disappear from selectors, remain listed in Settings for 30 days, and are then removed by the scheduler when they hold no transactions. The user's last active budget can never be archived or deleted.
+- A transaction's category must belong to the caller and be active. Transaction dates are free-form calendar dates; budgets are not tied to a month.
+- The dashboard's summary figures (total expenses, remaining budget, average expense) and utilization are scoped to the current calendar month, because the spending budget is a monthly concept. The trend chart and category breakdown follow their selected range instead.
 - A transaction amount is optional only when item rows are supplied; the API then derives the amount from the items using the same rounding formula as the Laravel original. Item quantities are whole numbers from 1 to 10,000.
 - Currencies come from a fixed allowlist of 30 codes (PHP, USD, EUR, ...); the budget form offers exactly these.
 - `notes` on transactions is only overwritten when the request contains it. An omitted `notes` keeps the stored value, while an explicitly empty `notes` clears it.
+- Recurring rules post an expense automatically on their schedule (`weekly`/`monthly`/`yearly`, month-end dates clamped to the shorter month). Each posting carries the rule's optional merchant and payment method and records one itemized row (name = rule, quantity 1, unit price = the amount). Posting and advancing the schedule are guarded by a unique claim row per rule + occurrence + kind, so a scheduler restart can never double-post. Missed occurrences are caught up in order, capped at 60 per pass.
+- Recurring rules are blocked from posting when their budget is archived or their category is archived — the rule is flagged "needs attention" instead of failing silently. Categories used by any recurring rule cannot be archived until the rule is paused or re-pointed.
+- Reminders fire 5 days before and on the day of each occurrence: in-app via the bell/dashboard strip, and by email when SMTP is configured (deduplicated per rule + occurrence + kind).
 - Sessions expire after 30 minutes (`SESSION_TTL` in `services/auth_service.rs`); the session cookie's `Max-Age` matches, so the browser and the database expire together.
 - Merchants are matched case-insensitively after whitespace squashing and reused per user; the first display name that was stored is preserved.
 - New accounts receive the twelve default categories with the exact names, colors, and Lucide icons from the Laravel application.

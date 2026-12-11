@@ -4,11 +4,17 @@ use crate::{
     handlers::budget_handler,
     handlers::category_handler,
     handlers::health_handler,
+    handlers::receipt_handler,
+    handlers::recurring_handler,
     handlers::transaction_handler,
     middleware::{authentication, rate_limit},
     state::AppState,
 };
-use axum::{Router, middleware, routing::get, routing::post};
+use axum::{
+    Router, middleware,
+    routing::{get, post},
+};
+use tower_http::limit::RequestBodyLimitLayer;
 
 /// Builds the application routes, grouping public, authenticated, and admin endpoints with their middleware.
 pub fn router(state: AppState) -> Router<AppState> {
@@ -82,6 +88,81 @@ pub fn router(state: AppState) -> Router<AppState> {
                 .patch(transaction_handler::update_transaction)
                 .delete(transaction_handler::delete_transaction),
         )
+        .merge(
+            Router::new()
+                .route(
+                    "/api/v1/receipts",
+                    get(receipt_handler::list_receipts).post(receipt_handler::upload_receipt),
+                )
+                .route(
+                    "/api/v1/receipts/{id}",
+                    get(receipt_handler::get_receipt)
+                        .delete(receipt_handler::delete_receipt),
+                )
+                .route(
+                    "/api/v1/receipts/{id}/confirm",
+                    post(receipt_handler::confirm_receipt),
+                )
+                .route(
+                    "/api/v1/receipts/{id}/discard",
+                    post(receipt_handler::discard_receipt),
+                )
+                .route(
+                    "/api/v1/receipts/{id}/process",
+                    post(receipt_handler::process_receipt),
+                )
+                .route(
+                    "/api/v1/receipts/{id}/preview",
+                    get(receipt_handler::preview_receipt),
+                )
+                .route(
+                    "/api/v1/receipts/form-options",
+                    get(receipt_handler::receipt_form_options),
+                )
+                .layer(RequestBodyLimitLayer::new(10 * 1024 * 1024)),
+        )
+        .route(
+            "/api/v1/recurring",
+            get(recurring_handler::list_rules).post(recurring_handler::create_rule),
+        )
+        .route(
+            "/api/v1/recurring/upcoming",
+            get(recurring_handler::upcoming),
+        )
+        .route(
+            "/api/v1/recurring/{rule_id}",
+            axum::routing::patch(recurring_handler::update_rule)
+                .delete(recurring_handler::delete_rule),
+        )
+        .route(
+            "/api/v1/recurring/{rule_id}/pause",
+            post(recurring_handler::pause_rule),
+        )
+        .route(
+            "/api/v1/recurring/{rule_id}/resume",
+            post(recurring_handler::resume_rule),
+        )
+        .route(
+            "/api/v1/recurring/{rule_id}/skip",
+            post(recurring_handler::skip_occurrence),
+        )
+        .route(
+            "/api/v1/recurring/{rule_id}/run-now",
+            post(recurring_handler::run_now),
+        )
+        .route(
+            "/api/v1/budgets/{budget_id}/archive",
+            post(budget_handler::archive_budget),
+        )
+        .route(
+            "/api/v1/budgets/{budget_id}/move-expenses",
+            post(budget_handler::move_expenses),
+        )
+        .route(
+            "/api/v1/budgets/{budget_id}/restore",
+            post(budget_handler::restore_budget),
+        )
+        .route("/api/v1/budgets", get(budget_handler::list_budgets))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             authentication::authenticate,

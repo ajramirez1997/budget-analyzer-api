@@ -29,6 +29,26 @@ async fn main() -> Result<()> {
         .await
         .with_context(|| format!("failed to bind HTTP listener to {address}"))?;
 
+    // Recurring-expense scheduler: posts due rules, generates reminders, and
+    // cleans up expired archived budgets every minute. Runs once at startup
+    // first so missed occurrences are caught up after a restart.
+    let scheduler_pool = pool.clone();
+    let scheduler_settings = settings.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Err(error) = rust_api_starter::services::recurring_service::process_due(
+                &scheduler_pool,
+                &scheduler_settings,
+                time::OffsetDateTime::now_utc(),
+            )
+            .await
+            {
+                tracing::error!(error = %error, "recurring scheduler tick failed");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        }
+    });
+
     tracing::info!(%address, environment = %settings.environment, "server started");
 
     axum::serve(

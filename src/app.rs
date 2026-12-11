@@ -6,7 +6,6 @@ use axum::{
 use std::time::Duration;
 use tower_http::{
     cors::CorsLayer,
-    limit::RequestBodyLimitLayer,
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
     set_header::SetResponseHeaderLayer,
     timeout::TimeoutLayer,
@@ -46,8 +45,6 @@ pub fn router(pool: sqlx::PgPool, settings: Settings) -> Router {
                 .expose_headers([HeaderName::from_static("x-request-id")])
                 .max_age(Duration::from_secs(600)),
         )
-        .layer(RequestBodyLimitLayer::new(64 * 1024))
-        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             Duration::from_secs(30),

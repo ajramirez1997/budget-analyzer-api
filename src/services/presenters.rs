@@ -1,3 +1,5 @@
+use time::OffsetDateTime;
+
 use crate::{
     dto::{
         budget::{
@@ -16,7 +18,15 @@ pub fn budget_response(budget: &Budget) -> BudgetResponse {
         name: budget.name.clone(),
         spending_limit: format_money(budget.spending_limit),
         currency: budget.currency.clone(),
+        archived_at: budget.archived_at.map(format_timestamp),
     }
+}
+
+/// Renders a timestamp as an ISO string for API responses.
+fn format_timestamp(value: OffsetDateTime) -> String {
+    value
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default()
 }
 
 /// Maps a budget to the summary embedded in transaction responses.

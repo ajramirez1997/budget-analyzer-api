@@ -376,6 +376,13 @@ fn build_items(
     (items, Decimal::new(total_cents, 2))
 }
 
+/// Sums the rounded line totals for item inputs — exactly the amount a
+/// transaction created from these rows would record. Shared with the receipt
+/// confirmation consistency check so both paths use one rounding rule.
+pub fn items_total(inputs: &[crate::dto::budget::TransactionItemInput]) -> Decimal {
+    build_items(inputs).1
+}
+
 /// Computes quantity x unit price in integer cents with half-up rounding, avoiding
 /// float drift (Laravel parity).
 fn line_total_cents(quantity: &str, unit_price: &str) -> i64 {

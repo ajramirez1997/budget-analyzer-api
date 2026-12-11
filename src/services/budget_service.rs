@@ -11,7 +11,7 @@ use crate::{
             BudgetCreateRequest, BudgetResponse, BudgetUpdateRequest, CategoryBreakdownResponse,
             DashboardData, DashboardSummary, MonthlySpendingResponse, TransactionResponse,
         },
-        validation::format_money,
+        validation::{first_of_month, format_money},
     },
     errors::AppError,
     models::budget::Budget,
@@ -51,9 +51,28 @@ pub async fn dashboard(
         category_breakdown,
         recent_transactions,
     ) = if let Some(budget) = budget {
-        let (total_expenses, expense_count) =
-            transaction_repository::total_for_budget(pool, user_id, budget.id).await?;
         let today = OffsetDateTime::now_utc().date();
+        // The spending budget is a monthly concept: the summary figures and
+        // utilization count only the current calendar month's expenses, up to
+        // the last day of the month so near-future dated expenses count too.
+        let month_end = if today.month() == Month::December {
+            Date::from_calendar_date(today.year() + 1, Month::January, 1)
+                .expect("January 1 is always valid")
+                - Duration::days(1)
+        } else {
+            Date::from_calendar_date(today.year(), today.month().next(), 1)
+                .expect("first of month is valid")
+                - Duration::days(1)
+        };
+        let month_total = transaction_repository::total_for_budget_between(
+            pool,
+            user_id,
+            budget.id,
+            first_of_month(today),
+            month_end,
+        )
+        .await?;
+        let (total_expenses, expense_count) = month_total;
         // The range window drives both charts; the default trajectory keeps
         // the budget's whole recorded history (zero-filled, 12-month cap).
         let (series, breakdown_window) = match range {
@@ -93,19 +112,22 @@ pub async fn dashboard(
                 )
             }
             DashboardRange::Week => {
+                // The full calendar week (Monday through Sunday), with future
+                // days projected at zero so the week reads as a whole.
                 let start =
                     today - Duration::days(i64::from(today.weekday().number_days_from_monday()));
+                let end = start + Duration::days(6);
                 (
                     transaction_repository::spending_series(
                         pool,
                         user_id,
                         budget.id,
                         start,
-                        today,
+                        end,
                         SpendingBucket::Day,
                     )
                     .await?,
-                    (Some(start), Some(today)),
+                    (Some(start), Some(end)),
                 )
             }
         };
@@ -276,6 +298,15 @@ pub async fn update_budget(
     Ok(presenters::budget_response(&budget))
 }
 
+/// Lists every budget the user owns, including archived ones (Settings view).
+pub async fn list_budgets(pool: &PgPool, user_id: Uuid) -> Result<Vec<BudgetResponse>, AppError> {
+    Ok(budget_repository::list_all_for_user(pool, user_id)
+        .await?
+        .iter()
+        .map(presenters::budget_response)
+        .collect())
+}
+
 /// Deletes an owned budget, rejecting the deletion while it still has transactions.
 pub async fn delete_budget(pool: &PgPool, user_id: Uuid, budget_id: Uuid) -> Result<(), AppError> {
     ensure_budget_owned(pool, user_id, budget_id).await?;
@@ -285,7 +316,83 @@ pub async fn delete_budget(pool: &PgPool, user_id: Uuid, budget_id: Uuid) -> Res
             vec!["A budget with transactions cannot be deleted.".to_owned()],
         )])));
     }
+    ensure_not_last_budget(pool, user_id).await?;
     budget_repository::delete_owned(pool, user_id, budget_id).await?;
+    Ok(())
+}
+
+/// Archives an owned budget (soft delete): hidden from selectors for 30 days,
+/// then removed by the cleanup job when it holds no transactions. The user's
+/// last active budget cannot be archived, and active recurring rules pointing
+/// at it are blocked first by the archive dialog.
+pub async fn archive_budget(pool: &PgPool, user_id: Uuid, budget_id: Uuid) -> Result<(), AppError> {
+    ensure_budget_owned(pool, user_id, budget_id).await?;
+    ensure_not_last_budget(pool, user_id).await?;
+    if budget_repository::has_transactions(pool, budget_id).await? {
+        return Err(AppError::Validation(std::collections::BTreeMap::from([(
+            "budget".to_owned(),
+            vec![
+                "This budget still has expenses. Move them to another budget or \
+                 delete the expenses first."
+                    .to_owned(),
+            ],
+        )])));
+    }
+    budget_repository::archive(pool, user_id, budget_id).await?;
+    Ok(())
+}
+
+/// Moves every expense from one owned budget to another, then deletes the
+/// emptied source budget.
+pub async fn move_expenses_and_delete(
+    pool: &PgPool,
+    user_id: Uuid,
+    from_budget_id: Uuid,
+    to_budget_id: Uuid,
+) -> Result<(), AppError> {
+    if from_budget_id == to_budget_id {
+        return Err(AppError::Validation(std::collections::BTreeMap::from([(
+            "target_budget_id".to_owned(),
+            vec!["Choose a different budget to move expenses into.".to_owned()],
+        )])));
+    }
+    ensure_budget_owned(pool, user_id, from_budget_id).await?;
+    let target = ensure_budget_owned(pool, user_id, to_budget_id).await?;
+    if target.archived_at.is_some() {
+        return Err(AppError::Validation(std::collections::BTreeMap::from([(
+            "target_budget_id".to_owned(),
+            vec!["The target budget is archived.".to_owned()],
+        )])));
+    }
+    ensure_not_last_budget(pool, user_id).await?;
+
+    budget_repository::move_transactions(pool, user_id, from_budget_id, to_budget_id).await?;
+    budget_repository::delete_owned(pool, user_id, from_budget_id).await?;
+    Ok(())
+}
+
+/// Restores an archived budget to active use.
+pub async fn restore_budget(
+    pool: &PgPool,
+    user_id: Uuid,
+    budget_id: Uuid,
+) -> Result<BudgetResponse, AppError> {
+    ensure_budget_owned(pool, user_id, budget_id).await?;
+    budget_repository::restore(pool, user_id, budget_id).await?;
+    let budget = budget_repository::find_by_id(pool, budget_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(presenters::budget_response(&budget))
+}
+
+/// Guards destructive budget actions: the user's last active budget must stay.
+async fn ensure_not_last_budget(pool: &PgPool, user_id: Uuid) -> Result<(), AppError> {
+    if budget_repository::count_active(pool, user_id).await? <= 1 {
+        return Err(AppError::Validation(std::collections::BTreeMap::from([(
+            "budget".to_owned(),
+            vec!["You need at least one budget.".to_owned()],
+        )])));
+    }
     Ok(())
 }
 

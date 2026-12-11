@@ -17,8 +17,10 @@ use crate::{
         validation::{format_money, parse_date},
     },
     errors::AppError,
-    models::budget::{Receipt},
-    repositories::{budget_repository, category_repository, receipt_repository, transaction_repository},
+    models::budget::Receipt,
+    repositories::{
+        budget_repository, category_repository, receipt_repository, transaction_repository,
+    },
     services::{ocr_service, presenters, storage_service, transaction_service},
 };
 
@@ -73,7 +75,10 @@ pub fn validate_uploaded_file(
     file_data: &[u8],
 ) -> Result<(), AppError> {
     if !ALLOWED_MIME_TYPES.contains(&mime_type) {
-        return Err(validation_error("file", "File must be JPEG, PNG, WebP, or PDF"));
+        return Err(validation_error(
+            "file",
+            "File must be JPEG, PNG, WebP, or PDF",
+        ));
     }
     if file_size > MAX_FILE_SIZE {
         return Err(validation_error("file", "File size must not exceed 10 MB"));
@@ -152,7 +157,10 @@ pub async fn upload_receipt(
     let user_description = user_description
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
-    if user_description.as_deref().is_some_and(|value| value.chars().count() > 255) {
+    if user_description
+        .as_deref()
+        .is_some_and(|value| value.chars().count() > 255)
+    {
         return Err(validation_error(
             "description",
             "Must be 255 characters or fewer",
@@ -161,7 +169,10 @@ pub async fn upload_receipt(
     let user_notes = user_notes
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
-    if user_notes.as_deref().is_some_and(|value| value.chars().count() > 2000) {
+    if user_notes
+        .as_deref()
+        .is_some_and(|value| value.chars().count() > 2000)
+    {
         return Err(validation_error(
             "notes",
             "Must be 2000 characters or fewer",
@@ -267,7 +278,12 @@ pub async fn list_receipts(
         let budget_name = receipt
             .budget_id
             .and_then(|id| budget_names.get(&id).cloned());
-        responses.push(map_receipt_response(receipt, items, transaction_id, budget_name));
+        responses.push(map_receipt_response(
+            receipt,
+            items,
+            transaction_id,
+            budget_name,
+        ));
     }
 
     Ok((responses, PaginationMeta::new(page, page_size, total_items)))
@@ -304,7 +320,12 @@ pub async fn get_receipt(
         None => None,
     };
 
-    Ok(map_receipt_response(receipt, items, transaction_id, budget_name))
+    Ok(map_receipt_response(
+        receipt,
+        items,
+        transaction_id,
+        budget_name,
+    ))
 }
 
 /// Confirms a receipt extraction and creates a transaction.
@@ -337,22 +358,18 @@ pub async fn confirm_receipt(
     }
 
     // Use user-selected budget and category from the payload
-    let budget = payload
-        .budget_id
-        .ok_or_else(|| {
-            AppError::Validation(std::collections::BTreeMap::from([(
-                "budget".to_owned(),
-                vec!["No active budget found. Please create a budget first.".to_owned()],
-            )]))
-        })?;
-    let budget_category_id = payload
-        .budget_category_id
-        .ok_or_else(|| {
-            AppError::Validation(std::collections::BTreeMap::from([(
-                "category".to_owned(),
-                vec!["No active category found.".to_owned()],
-            )]))
-        })?;
+    let budget = payload.budget_id.ok_or_else(|| {
+        AppError::Validation(std::collections::BTreeMap::from([(
+            "budget".to_owned(),
+            vec!["No active budget found. Please create a budget first.".to_owned()],
+        )]))
+    })?;
+    let budget_category_id = payload.budget_category_id.ok_or_else(|| {
+        AppError::Validation(std::collections::BTreeMap::from([(
+            "category".to_owned(),
+            vec!["No active category found.".to_owned()],
+        )]))
+    })?;
 
     // Build items from user-corrected payload, falling back to extracted data
     let items_data: Vec<TransactionItemInput> = match &payload.items {

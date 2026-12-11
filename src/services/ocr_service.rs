@@ -554,17 +554,18 @@ mod llm_extraction {
     /// Builds the error for a fully exhausted failover chain, listing every
     /// provider's reason.
     pub(super) fn all_providers_failed_error(failures: &[String]) -> AppError {
-        ai_error(format!(
-            "All AI providers failed — {}",
-            failures.join("; ")
-        ))
+        ai_error(format!("All AI providers failed — {}", failures.join("; ")))
     }
 
     /// Pulls the first JSON object out of a model response, tolerating
     /// markdown fences or stray prose around it.
     fn extract_json_object(content: &str) -> Result<&str, AppError> {
-        let start = content.find('{').ok_or_else(|| ai_error("no JSON object found"))?;
-        let end = content.rfind('}').ok_or_else(|| ai_error("no JSON object found"))?;
+        let start = content
+            .find('{')
+            .ok_or_else(|| ai_error("no JSON object found"))?;
+        let end = content
+            .rfind('}')
+            .ok_or_else(|| ai_error("no JSON object found"))?;
         if end < start {
             return Err(ai_error("malformed JSON object"));
         }
@@ -623,7 +624,12 @@ mod llm_extraction {
                     .and_then(|v| v.as_str())
                     .and_then(super::parse_amount_token)
                     .unwrap_or(quantity * unit_price);
-                items.push(ExtractedItem { name, quantity, unit_price, line_total });
+                items.push(ExtractedItem {
+                    name,
+                    quantity,
+                    unit_price,
+                    line_total,
+                });
             }
         }
 
@@ -651,11 +657,12 @@ mod llm_extraction {
     /// Parses an extraction response into the transcription plus the
     /// structured receipt.
     #[allow(deprecated)]
-    pub(super) fn parse_extraction_json(content: &str) -> Result<(String, ExtractedReceipt), AppError> {
+    pub(super) fn parse_extraction_json(
+        content: &str,
+    ) -> Result<(String, ExtractedReceipt), AppError> {
         let json_text = extract_json_object(content)?;
-        let parsed: serde_json::Value = serde_json::from_str(json_text).map_err(|e| {
-            ai_error(format!("LLM returned invalid JSON: {}", e))
-        })?;
+        let parsed: serde_json::Value = serde_json::from_str(json_text)
+            .map_err(|e| ai_error(format!("LLM returned invalid JSON: {}", e)))?;
 
         let raw_text = parsed
             .get("raw_text")
@@ -670,7 +677,9 @@ mod llm_extraction {
     fn context_block(context: &ExtractionContext) -> String {
         let mut parts: Vec<String> = Vec::new();
         if let Some(description) = context.description.as_deref().filter(|v| !v.is_empty()) {
-            parts.push(format!("The uploader described this expense as: \"{description}\""));
+            parts.push(format!(
+                "The uploader described this expense as: \"{description}\""
+            ));
         }
         if let Some(notes) = context.notes.as_deref().filter(|v| !v.is_empty()) {
             parts.push(format!("Uploader notes: \"{notes}\""));
@@ -687,7 +696,10 @@ mod llm_extraction {
         if parts.is_empty() {
             return String::new();
         }
-        format!("User-provided context (authoritative — never invent or replace it):\n{}", parts.join("\n"))
+        format!(
+            "User-provided context (authoritative — never invent or replace it):\n{}",
+            parts.join("\n")
+        )
     }
 
     /// Sends the receipt image to the configured AI providers in failover
@@ -967,7 +979,10 @@ pub async fn process_receipt(
             .user_description
             .clone()
             .filter(|value| !value.trim().is_empty()),
-        notes: receipt.user_notes.clone().filter(|value| !value.trim().is_empty()),
+        notes: receipt
+            .user_notes
+            .clone()
+            .filter(|value| !value.trim().is_empty()),
         category_names,
     };
 
@@ -1011,8 +1026,7 @@ pub async fn process_receipt(
     };
 
     // Step 3: Save extracted data as JSON
-    let extracted_json =
-        serde_json::to_value(&extracted).map_err(|_e| AppError::Internal)?;
+    let extracted_json = serde_json::to_value(&extracted).map_err(|_e| AppError::Internal)?;
 
     // Update receipt with OCR results
     receipt_repository::update_with_ocr(pool, receipt_id, user_id, &ocr_text, &extracted_json)

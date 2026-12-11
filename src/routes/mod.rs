@@ -96,8 +96,7 @@ pub fn router(state: AppState) -> Router<AppState> {
                 )
                 .route(
                     "/api/v1/receipts/{id}",
-                    get(receipt_handler::get_receipt)
-                        .delete(receipt_handler::delete_receipt),
+                    get(receipt_handler::get_receipt).delete(receipt_handler::delete_receipt),
                 )
                 .route(
                     "/api/v1/receipts/{id}/confirm",

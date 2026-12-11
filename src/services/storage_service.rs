@@ -110,7 +110,8 @@ impl S3StorageProvider {
 
         let bucket = trimmed("S3_BUCKET").ok_or_else(|| missing("S3_BUCKET"))?;
         let access_key = trimmed("S3_ACCESS_KEY_ID").ok_or_else(|| missing("S3_ACCESS_KEY_ID"))?;
-        let secret_key = trimmed("S3_SECRET_ACCESS_KEY").ok_or_else(|| missing("S3_SECRET_ACCESS_KEY"))?;
+        let secret_key =
+            trimmed("S3_SECRET_ACCESS_KEY").ok_or_else(|| missing("S3_SECRET_ACCESS_KEY"))?;
         let region = trimmed("S3_REGION").unwrap_or_else(|| "auto".to_owned());
 
         let mut builder = object_store::aws::AmazonS3Builder::new()
@@ -192,9 +193,7 @@ impl StorageProvider for S3StorageProvider {
 
 /// Builds the storage provider from `STORAGE_PROVIDER` (default `local`).
 pub fn storage_provider() -> Result<Box<dyn StorageProvider>, AppError> {
-    storage_provider_named(
-        &env::var("STORAGE_PROVIDER").unwrap_or_else(|_| "local".to_owned()),
-    )
+    storage_provider_named(&env::var("STORAGE_PROVIDER").unwrap_or_else(|_| "local".to_owned()))
 }
 
 /// Dispatches on the provider name; separated from env reading so it is

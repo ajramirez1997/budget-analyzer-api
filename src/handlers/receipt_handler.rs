@@ -9,13 +9,13 @@ use uuid::Uuid;
 
 use crate::{
     dto::{
+        ValidatedJson,
         auth::ApiResponse,
         budget::{
             ReceiptConfirmResponse, ReceiptDiscardResponse, ReceiptFormOptionsData,
             ReceiptListQuery, ReceiptResponse, ReceiptUploadResponse, TransactionCreateRequest,
         },
-        common::{EmptyData},
-        ValidatedJson,
+        common::EmptyData,
     },
     errors::AppError,
     models::user::AuthenticatedUser,
@@ -231,7 +231,8 @@ pub async fn confirm_receipt(
     ValidatedJson(payload): ValidatedJson<TransactionCreateRequest>,
 ) -> Result<Json<ApiResponse<ReceiptConfirmResponse>>, AppError> {
     let response =
-        receipt_service::confirm_receipt(&state.pool, authenticated.id, receipt_id, &payload).await?;
+        receipt_service::confirm_receipt(&state.pool, authenticated.id, receipt_id, &payload)
+            .await?;
 
     Ok(Json(ApiResponse::success(
         "Receipt confirmed and transaction created.",
@@ -336,8 +337,7 @@ pub async fn receipt_form_options(
     State(state): State<AppState>,
     Extension(authenticated): Extension<AuthenticatedUser>,
 ) -> Result<Json<ApiResponse<ReceiptFormOptionsData>>, AppError> {
-    let data =
-        receipt_service::receipt_form_options(&state.pool, authenticated.id).await?;
+    let data = receipt_service::receipt_form_options(&state.pool, authenticated.id).await?;
     Ok(Json(ApiResponse::success(
         "Request completed successfully",
         data,
@@ -363,7 +363,10 @@ pub async fn process_receipt(
     Path(receipt_id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<EmptyData>>, AppError> {
     receipt_service::process_receipt(&state.pool, authenticated.id, receipt_id).await?;
-    Ok(Json(ApiResponse::success("OCR processing started.", EmptyData {})))
+    Ok(Json(ApiResponse::success(
+        "OCR processing started.",
+        EmptyData {},
+    )))
 }
 
 #[utoipa::path(

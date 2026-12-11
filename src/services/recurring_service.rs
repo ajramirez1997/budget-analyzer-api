@@ -689,8 +689,8 @@ mod tests {
 
     #[test]
     fn yearly_feb_twenty_nine_clamps_to_feb_twenty_eight_off_years() {
-        let cadence =
-            validate_cadence("yearly", None, None, Some(2), Some(29)).expect("valid yearly cadence");
+        let cadence = validate_cadence("yearly", None, None, Some(2), Some(29))
+            .expect("valid yearly cadence");
         // 2028 is a leap year; 2029-2031 are not, so the anniversary lands on
         // the 28th until the next leap year restores the 29th.
         assert_eq!(

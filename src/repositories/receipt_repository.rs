@@ -14,18 +14,24 @@ const RECEIPT_COLUMNS: &str = "id, user_id, storage_key, original_filename, mime
 const RECEIPT_ITEM_COLUMNS: &str =
     "id, receipt_id, name, quantity, unit_price, line_total, created_at";
 
+/// Everything needed to insert a new receipt row.
+pub struct NewReceipt<'a> {
+    pub storage_key: &'a str,
+    pub original_filename: &'a str,
+    pub mime_type: &'a str,
+    pub file_size_bytes: i64,
+    /// The budget the uploader chose, if any.
+    pub budget_id: Option<Uuid>,
+    pub user_description: Option<&'a str>,
+    pub user_notes: Option<&'a str>,
+}
+
 /// Creates a new receipt record in pending status, storing the uploader's
 /// chosen budget and pre-fill details.
 pub async fn create(
     pool: &sqlx::PgPool,
     user_id: Uuid,
-    storage_key: &str,
-    original_filename: &str,
-    mime_type: &str,
-    file_size_bytes: i64,
-    budget_id: Option<Uuid>,
-    user_description: Option<&str>,
-    user_notes: Option<&str>,
+    new: NewReceipt<'_>,
 ) -> Result<Receipt, AppError> {
     sqlx::query_as::<_, Receipt>(&format!(
         "INSERT INTO receipts \
@@ -37,13 +43,13 @@ pub async fn create(
     ))
     .bind(Uuid::new_v4())
     .bind(user_id)
-    .bind(storage_key)
-    .bind(original_filename)
-    .bind(mime_type)
-    .bind(file_size_bytes)
-    .bind(budget_id)
-    .bind(user_description)
-    .bind(user_notes)
+    .bind(new.storage_key)
+    .bind(new.original_filename)
+    .bind(new.mime_type)
+    .bind(new.file_size_bytes)
+    .bind(new.budget_id)
+    .bind(new.user_description)
+    .bind(new.user_notes)
     .fetch_one(pool)
     .await
     .map_err(AppError::from)

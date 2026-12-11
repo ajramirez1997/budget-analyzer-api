@@ -36,7 +36,10 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             rate_limit::limit_authentication,
-        ));
+        ))
+        // Security contract: every non-receipt endpoint rejects oversized
+        // bodies; the receipts group below raises its own limit.
+        .layer(RequestBodyLimitLayer::new(64 * 1024));
 
     let authenticated = Router::new()
         .route(
@@ -88,38 +91,6 @@ pub fn router(state: AppState) -> Router<AppState> {
                 .patch(transaction_handler::update_transaction)
                 .delete(transaction_handler::delete_transaction),
         )
-        .merge(
-            Router::new()
-                .route(
-                    "/api/v1/receipts",
-                    get(receipt_handler::list_receipts).post(receipt_handler::upload_receipt),
-                )
-                .route(
-                    "/api/v1/receipts/{id}",
-                    get(receipt_handler::get_receipt).delete(receipt_handler::delete_receipt),
-                )
-                .route(
-                    "/api/v1/receipts/{id}/confirm",
-                    post(receipt_handler::confirm_receipt),
-                )
-                .route(
-                    "/api/v1/receipts/{id}/discard",
-                    post(receipt_handler::discard_receipt),
-                )
-                .route(
-                    "/api/v1/receipts/{id}/process",
-                    post(receipt_handler::process_receipt),
-                )
-                .route(
-                    "/api/v1/receipts/{id}/preview",
-                    get(receipt_handler::preview_receipt),
-                )
-                .route(
-                    "/api/v1/receipts/form-options",
-                    get(receipt_handler::receipt_form_options),
-                )
-                .layer(RequestBodyLimitLayer::new(10 * 1024 * 1024)),
-        )
         .route(
             "/api/v1/recurring",
             get(recurring_handler::list_rules).post(recurring_handler::create_rule),
@@ -162,6 +133,43 @@ pub fn router(state: AppState) -> Router<AppState> {
             post(budget_handler::restore_budget),
         )
         .route("/api/v1/budgets", get(budget_handler::list_budgets))
+        // Non-receipt authenticated endpoints share the small body limit; the
+        // receipts sub-router merged below keeps its raised limit.
+        .layer(RequestBodyLimitLayer::new(64 * 1024));
+
+    let authenticated = authenticated
+        .merge(
+            Router::new()
+                .route(
+                    "/api/v1/receipts",
+                    get(receipt_handler::list_receipts).post(receipt_handler::upload_receipt),
+                )
+                .route(
+                    "/api/v1/receipts/{id}",
+                    get(receipt_handler::get_receipt).delete(receipt_handler::delete_receipt),
+                )
+                .route(
+                    "/api/v1/receipts/{id}/confirm",
+                    post(receipt_handler::confirm_receipt),
+                )
+                .route(
+                    "/api/v1/receipts/{id}/discard",
+                    post(receipt_handler::discard_receipt),
+                )
+                .route(
+                    "/api/v1/receipts/{id}/process",
+                    post(receipt_handler::process_receipt),
+                )
+                .route(
+                    "/api/v1/receipts/{id}/preview",
+                    get(receipt_handler::preview_receipt),
+                )
+                .route(
+                    "/api/v1/receipts/form-options",
+                    get(receipt_handler::receipt_form_options),
+                )
+                .layer(RequestBodyLimitLayer::new(10 * 1024 * 1024)),
+        )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             authentication::authenticate,

@@ -190,13 +190,15 @@ pub async fn upload_receipt(
     let receipt = receipt_repository::create(
         pool,
         user_id,
-        &storage_key,
-        &original_filename,
-        &mime_type,
-        file_size_bytes,
-        budget_id,
-        user_description.as_deref(),
-        user_notes.as_deref(),
+        receipt_repository::NewReceipt {
+            storage_key: &storage_key,
+            original_filename: &original_filename,
+            mime_type: &mime_type,
+            file_size_bytes,
+            budget_id,
+            user_description: user_description.as_deref(),
+            user_notes: user_notes.as_deref(),
+        },
     )
     .await?;
 

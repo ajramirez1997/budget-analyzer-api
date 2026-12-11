@@ -93,65 +93,6 @@ pub trait OcrProvider: Send + Sync {
     }
 }
 
-/// Tesseract OCR provider (local/self-hosted).
-#[cfg(feature = "tesseract")]
-pub struct TesseractOcrProvider {
-    tesseract: tesseract::Tesseract,
-}
-
-#[cfg(feature = "tesseract")]
-impl TesseractOcrProvider {
-    pub fn new() -> Result<Self, AppError> {
-        let tesseract = tesseract::Tesseract::new(None, None).map_err(|e| AppError::Internal)?;
-        Ok(Self { tesseract })
-    }
-}
-
-#[cfg(not(feature = "tesseract"))]
-pub struct TesseractOcrProvider;
-
-#[cfg(not(feature = "tesseract"))]
-impl TesseractOcrProvider {
-    pub fn new() -> Result<Self, AppError> {
-        Err(AppError::Internal)
-    }
-}
-
-#[async_trait::async_trait]
-impl OcrProvider for TesseractOcrProvider {
-    async fn extract_text(&self, file_data: &[u8]) -> Result<String, AppError> {
-        #[cfg(feature = "tesseract")]
-        {
-            // Tesseract reads from disk, so the stored bytes are staged in a
-            // temporary file for the recognition pass.
-            let temp_path = std::env::temp_dir().join(format!("receipt-{}", Uuid::new_v4()));
-            tokio::fs::write(&temp_path, file_data)
-                .await
-                .map_err(|e| AppError::Internal)?;
-            let result = (|| async {
-                let mut tesseract = self.tesseract.clone();
-                tesseract
-                    .set_image(&temp_path)
-                    .map_err(|e| AppError::Internal)?;
-                tesseract.get_text().map_err(|e| AppError::Internal)
-            })()
-            .await;
-            let _ = tokio::fs::remove_file(&temp_path).await;
-            result
-        }
-        #[cfg(not(feature = "tesseract"))]
-        {
-            let _ = file_data;
-            Err(AppError::Internal)
-        }
-    }
-
-    async fn extract_structured(&self, text: &str) -> Result<ExtractedReceipt, AppError> {
-        // Fallback to regex-based extraction
-        parse_receipt_text(text)
-    }
-}
-
 /// Google Cloud Vision OCR provider (feature-gated).
 #[cfg(feature = "cloud_vision")]
 pub struct CloudVisionOcrProvider {
@@ -186,30 +127,24 @@ impl OcrProvider for CloudVisionOcrProvider {
 
         let response = self
             .client
-            .post(&format!(
+            .post(format!(
                 "https://vision.googleapis.com/v1/images:annotate?key={}",
                 self.api_key
             ))
             .json(&request)
             .send()
             .await
-            .map_err(|e| AppError::Internal)?;
+            .map_err(|_| AppError::Internal)?;
 
-        let json: serde_json::Value = response.json().await.map_err(|e| AppError::Internal)?;
+        let json: serde_json::Value = response.json().await.map_err(|_| AppError::Internal)?;
 
         // Extract text from Cloud Vision response
-        if let Some(responses) = json.get("responses").and_then(|r| r.as_array()) {
-            if let Some(first) = responses.first() {
-                if let Some(text_annotations) =
-                    first.get("textAnnotations").and_then(|t| t.as_array())
-                {
-                    if let Some(full_text) =
-                        text_annotations.first().and_then(|t| t.get("description"))
-                    {
-                        return Ok(full_text.as_str().unwrap_or("").to_string());
-                    }
-                }
-            }
+        if let Some(responses) = json.get("responses").and_then(|r| r.as_array())
+            && let Some(first) = responses.first()
+            && let Some(text_annotations) = first.get("textAnnotations").and_then(|t| t.as_array())
+            && let Some(full_text) = text_annotations.first().and_then(|t| t.get("description"))
+        {
+            return Ok(full_text.as_str().unwrap_or("").to_string());
         }
 
         Ok(String::new())
@@ -321,10 +256,10 @@ impl OcrProvider for AiVisionOcrProvider {
     }
 }
 
-/// ---------------------------------------------------------------------------
-/// AI/LLM extraction (always compiled): vision-from-image plus text-based
-/// structured extraction, both against an OpenAI-compatible chat API.
-/// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// AI/LLM extraction (always compiled): vision-from-image plus text-based
+// structured extraction, both against an OpenAI-compatible chat API.
+// ---------------------------------------------------------------------------
 
 mod llm_extraction {
     use super::*;
@@ -822,7 +757,6 @@ async fn extract_structured_with_fallback(
 /// Configuration for OCR provider selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OcrProviderType {
-    Tesseract,
     AiVision,
     #[cfg(feature = "cloud_vision")]
     CloudVision,
@@ -834,7 +768,6 @@ impl std::str::FromStr for OcrProviderType {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
-            "tesseract" => Ok(OcrProviderType::Tesseract),
             "ai_vision" | "vision" => Ok(OcrProviderType::AiVision),
             #[cfg(feature = "cloud_vision")]
             "cloud_vision" => Ok(OcrProviderType::CloudVision),
@@ -849,10 +782,6 @@ pub fn build_ocr_provider(
     provider_type: OcrProviderType,
 ) -> Result<Box<dyn OcrProvider>, AppError> {
     match provider_type {
-        OcrProviderType::Tesseract => {
-            let provider = TesseractOcrProvider::new()?;
-            Ok(Box::new(provider))
-        }
         OcrProviderType::AiVision => Ok(Box::new(AiVisionOcrProvider::new())),
         #[cfg(feature = "cloud_vision")]
         OcrProviderType::CloudVision => {
@@ -1122,12 +1051,11 @@ fn extract_date(text: &str) -> Option<Date> {
 
     for pattern in &patterns {
         let re = Regex::new(pattern).ok()?;
-        if let Some(cap) = re.captures(text) {
-            if let Some(date_str) = cap.get(1) {
-                if let Some(date) = parse_date_flexible(date_str.as_str()) {
-                    return Some(date);
-                }
-            }
+        if let Some(cap) = re.captures(text)
+            && let Some(date_str) = cap.get(1)
+            && let Some(date) = parse_date_flexible(date_str.as_str())
+        {
+            return Some(date);
         }
     }
     None
@@ -1151,10 +1079,10 @@ fn parse_date_flexible(s: &str) -> Option<Date> {
     ];
 
     for fmt_str in &formats {
-        if let Ok(fmt) = time::format_description::parse(fmt_str) {
-            if let Ok(date) = Date::parse(s, &fmt) {
-                return Some(date);
-            }
+        if let Ok(fmt) = time::format_description::parse(fmt_str)
+            && let Ok(date) = Date::parse(s, &fmt)
+        {
+            return Some(date);
         }
     }
     None
@@ -1310,10 +1238,10 @@ fn extract_total(text: &str) -> Option<(Decimal, String)> {
         if let Some(amount) = last_amount_in_line(line) {
             return Some((amount, currency.to_string()));
         }
-        if let Some(below) = lines.get(index + 1) {
-            if let Some(amount) = last_amount_in_line(below) {
-                return Some((amount, currency.to_string()));
-            }
+        if let Some(below) = lines.get(index + 1)
+            && let Some(amount) = last_amount_in_line(below)
+        {
+            return Some((amount, currency.to_string()));
         }
     }
     None

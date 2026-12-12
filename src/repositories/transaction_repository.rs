@@ -66,7 +66,7 @@ pub async fn list_page(
     );
     let count_sql = "SELECT COUNT(*) FROM transactions WHERE user_id = $1";
     let (transactions, total_items) = tokio::try_join!(
-        sqlx::query_as::<_, Transaction>(&list_sql)
+        sqlx::query_as::<_, Transaction>(sqlx::AssertSqlSafe(list_sql))
             .bind(user_id)
             .bind(limit)
             .bind(offset)
@@ -85,11 +85,11 @@ pub async fn list_for_budget(
     budget_id: Uuid,
     limit: Option<i64>,
 ) -> Result<Vec<Transaction>, AppError> {
-    sqlx::query_as::<_, Transaction>(&format!(
+    sqlx::query_as::<_, Transaction>(super::const_sql(format!(
         "SELECT {TRANSACTION_COLUMNS} FROM transactions \
          WHERE user_id = $1 AND budget_id = $2 \
          ORDER BY transaction_date DESC, created_at DESC, id DESC LIMIT $3"
-    ))
+    )))
     .bind(user_id)
     .bind(budget_id)
     .bind(limit.unwrap_or(i64::MAX))
@@ -101,9 +101,9 @@ pub async fn list_for_budget(
 /// Fetches a transaction by primary key without an ownership filter; callers must
 /// verify ownership before exposing or mutating the result.
 pub async fn find_by_id(pool: &PgPool, id: Uuid) -> Result<Option<Transaction>, AppError> {
-    sqlx::query_as::<_, Transaction>(&format!(
+    sqlx::query_as::<_, Transaction>(super::const_sql(format!(
         "SELECT {TRANSACTION_COLUMNS} FROM transactions WHERE id = $1"
-    ))
+    )))
     .bind(id)
     .fetch_optional(pool)
     .await
@@ -151,9 +151,9 @@ pub async fn find_owned(
     user_id: Uuid,
     id: Uuid,
 ) -> Result<Option<Transaction>, AppError> {
-    sqlx::query_as::<_, Transaction>(&format!(
+    sqlx::query_as::<_, Transaction>(super::const_sql(format!(
         "SELECT {TRANSACTION_COLUMNS} FROM transactions WHERE id = $1 AND user_id = $2"
-    ))
+    )))
     .bind(id)
     .bind(user_id)
     .fetch_optional(pool)
@@ -170,11 +170,11 @@ pub async fn items_for_transactions(
     if transaction_ids.is_empty() {
         return Ok(Vec::new());
     }
-    sqlx::query_as::<_, TransactionItem>(&format!(
+    sqlx::query_as::<_, TransactionItem>(super::const_sql(format!(
         "SELECT {ITEM_COLUMNS} FROM transaction_items \
          WHERE transaction_id = ANY($1) \
          ORDER BY transaction_id ASC, position ASC, created_at ASC, id ASC"
-    ))
+    )))
     .bind(transaction_ids)
     .fetch_all(pool)
     .await
@@ -186,10 +186,10 @@ pub async fn items_for_transaction(
     pool: &PgPool,
     transaction_id: Uuid,
 ) -> Result<Vec<TransactionItem>, AppError> {
-    sqlx::query_as::<_, TransactionItem>(&format!(
+    sqlx::query_as::<_, TransactionItem>(super::const_sql(format!(
         "SELECT {ITEM_COLUMNS} FROM transaction_items \
          WHERE transaction_id = $1 ORDER BY position ASC, created_at ASC, id ASC"
-    ))
+    )))
     .bind(transaction_id)
     .fetch_all(pool)
     .await
@@ -198,9 +198,9 @@ pub async fn items_for_transaction(
 
 /// Lists the user's reusable merchants, ordered by name.
 pub async fn list_merchants(pool: &PgPool, user_id: Uuid) -> Result<Vec<Merchant>, AppError> {
-    sqlx::query_as::<_, Merchant>(&format!(
+    sqlx::query_as::<_, Merchant>(super::const_sql(format!(
         "SELECT {MERCHANT_COLUMNS} FROM merchants WHERE user_id = $1 ORDER BY name"
-    ))
+    )))
     .bind(user_id)
     .fetch_all(pool)
     .await
@@ -402,13 +402,13 @@ pub async fn create_transaction(
 ) -> Result<Transaction, AppError> {
     let mut transaction = pool.begin().await?;
     let merchant = resolve_merchant(&mut transaction, user_id, payload.merchant_name).await?;
-    let created = sqlx::query_as::<_, Transaction>(&format!(
+    let created = sqlx::query_as::<_, Transaction>(super::const_sql(format!(
         "INSERT INTO transactions \
          (id, user_id, budget_id, budget_category_id, merchant_id, merchant_name, \
          description, amount, transaction_date, payment_method, notes) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
          RETURNING {TRANSACTION_COLUMNS}"
-    ))
+    )))
     .bind(Uuid::new_v4())
     .bind(user_id)
     .bind(payload.budget_id)
@@ -451,12 +451,12 @@ pub async fn update_transaction(
     }
 
     let merchant = resolve_merchant(&mut transaction, user_id, payload.merchant_name).await?;
-    let updated = sqlx::query_as::<_, Transaction>(&format!(
+    let updated = sqlx::query_as::<_, Transaction>(super::const_sql(format!(
         "UPDATE transactions SET budget_id = $3, budget_category_id = $4, merchant_id = $5, \
          merchant_name = $6, description = $7, amount = $8, transaction_date = $9, \
          payment_method = $10, notes = $11, updated_at = NOW() \
          WHERE id = $1 AND user_id = $2 RETURNING {TRANSACTION_COLUMNS}"
-    ))
+    )))
     .bind(id)
     .bind(user_id)
     .bind(payload.budget_id)
@@ -510,12 +510,12 @@ async fn resolve_merchant(
         return Ok(None);
     }
     let normalized_name = name.to_lowercase();
-    sqlx::query_as::<_, Merchant>(&format!(
+    sqlx::query_as::<_, Merchant>(super::const_sql(format!(
         "INSERT INTO merchants (id, user_id, name, normalized_name) \
          VALUES ($1, $2, $3, $4) \
          ON CONFLICT (user_id, normalized_name) DO UPDATE SET updated_at = NOW() \
          RETURNING {MERCHANT_COLUMNS}"
-    ))
+    )))
     .bind(Uuid::new_v4())
     .bind(user_id)
     .bind(&name)

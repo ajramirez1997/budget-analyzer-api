@@ -23,9 +23,9 @@ const CATEGORY_COLUMNS: &str =
 
 /// Returns every category the user owns, including archived ones, ordered by name.
 pub async fn list_for_user(pool: &PgPool, user_id: Uuid) -> Result<Vec<BudgetCategory>, AppError> {
-    sqlx::query_as::<_, BudgetCategory>(&format!(
+    sqlx::query_as::<_, BudgetCategory>(super::const_sql(format!(
         "SELECT {CATEGORY_COLUMNS} FROM budget_categories WHERE user_id = $1 ORDER BY name"
-    ))
+    )))
     .bind(user_id)
     .fetch_all(pool)
     .await
@@ -38,10 +38,10 @@ pub async fn list_active_for_user(
     pool: &PgPool,
     user_id: Uuid,
 ) -> Result<Vec<BudgetCategory>, AppError> {
-    sqlx::query_as::<_, BudgetCategory>(&format!(
+    sqlx::query_as::<_, BudgetCategory>(super::const_sql(format!(
         "SELECT {CATEGORY_COLUMNS} FROM budget_categories \
          WHERE user_id = $1 AND is_active = TRUE ORDER BY name"
-    ))
+    )))
     .bind(user_id)
     .fetch_all(pool)
     .await
@@ -51,9 +51,9 @@ pub async fn list_active_for_user(
 /// Fetches a category by primary key without an ownership filter; callers must
 /// verify ownership before exposing or mutating the result.
 pub async fn find_by_id(pool: &PgPool, id: Uuid) -> Result<Option<BudgetCategory>, AppError> {
-    sqlx::query_as::<_, BudgetCategory>(&format!(
+    sqlx::query_as::<_, BudgetCategory>(super::const_sql(format!(
         "SELECT {CATEGORY_COLUMNS} FROM budget_categories WHERE id = $1"
-    ))
+    )))
     .bind(id)
     .fetch_optional(pool)
     .await
@@ -67,9 +67,9 @@ pub async fn find_owned(
     user_id: Uuid,
     id: Uuid,
 ) -> Result<Option<BudgetCategory>, AppError> {
-    sqlx::query_as::<_, BudgetCategory>(&format!(
+    sqlx::query_as::<_, BudgetCategory>(super::const_sql(format!(
         "SELECT {CATEGORY_COLUMNS} FROM budget_categories WHERE id = $1 AND user_id = $2"
-    ))
+    )))
     .bind(id)
     .bind(user_id)
     .fetch_optional(pool)
@@ -84,10 +84,10 @@ pub async fn find_owned_active(
     user_id: Uuid,
     id: Uuid,
 ) -> Result<Option<BudgetCategory>, AppError> {
-    sqlx::query_as::<_, BudgetCategory>(&format!(
+    sqlx::query_as::<_, BudgetCategory>(super::const_sql(format!(
         "SELECT {CATEGORY_COLUMNS} FROM budget_categories \
          WHERE id = $1 AND user_id = $2 AND is_active = TRUE"
-    ))
+    )))
     .bind(id)
     .bind(user_id)
     .fetch_optional(pool)
@@ -103,10 +103,10 @@ pub async fn create(
     color: &str,
     icon: &str,
 ) -> Result<BudgetCategory, AppError> {
-    sqlx::query_as::<_, BudgetCategory>(&format!(
+    sqlx::query_as::<_, BudgetCategory>(super::const_sql(format!(
         "INSERT INTO budget_categories (id, user_id, name, color, icon, is_default, is_active) \
          VALUES ($1, $2, $3, $4, $5, FALSE, TRUE) RETURNING {CATEGORY_COLUMNS}"
-    ))
+    )))
     .bind(Uuid::new_v4())
     .bind(user_id)
     .bind(name)
@@ -127,10 +127,10 @@ pub async fn update(
     color: &str,
     icon: &str,
 ) -> Result<Option<BudgetCategory>, AppError> {
-    sqlx::query_as::<_, BudgetCategory>(&format!(
+    sqlx::query_as::<_, BudgetCategory>(super::const_sql(format!(
         "UPDATE budget_categories SET name = $3, color = $4, icon = $5, updated_at = NOW() \
          WHERE id = $1 AND user_id = $2 RETURNING {CATEGORY_COLUMNS}"
-    ))
+    )))
     .bind(id)
     .bind(user_id)
     .bind(name)

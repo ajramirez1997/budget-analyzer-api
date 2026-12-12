@@ -28,14 +28,14 @@ pub async fn create(
     start_date: Date,
     next_run_at: Date,
 ) -> Result<RecurringRule, AppError> {
-    sqlx::query_as::<_, RecurringRule>(&format!(
+    sqlx::query_as::<_, RecurringRule>(super::const_sql(format!(
         "INSERT INTO recurring_rules \
          (id, user_id, name, amount, merchant_name, payment_method, budget_id, \
           budget_category_id, cadence, weekday, day_of_month, yearly_month, yearly_day, \
           start_date, next_run_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) \
          RETURNING {RULE_COLUMNS}"
-    ))
+    )))
     .bind(Uuid::new_v4())
     .bind(user_id)
     .bind(name)
@@ -58,10 +58,10 @@ pub async fn create(
 
 /// Lists the user's recurring rules, soonest occurrence first.
 pub async fn list_for_user(pool: &PgPool, user_id: Uuid) -> Result<Vec<RecurringRule>, AppError> {
-    sqlx::query_as::<_, RecurringRule>(&format!(
+    sqlx::query_as::<_, RecurringRule>(super::const_sql(format!(
         "SELECT {RULE_COLUMNS} FROM recurring_rules WHERE user_id = $1 \
          ORDER BY is_active DESC, next_run_at ASC, name ASC"
-    ))
+    )))
     .bind(user_id)
     .fetch_all(pool)
     .await
@@ -74,9 +74,9 @@ pub async fn find_owned(
     user_id: Uuid,
     id: Uuid,
 ) -> Result<Option<RecurringRule>, AppError> {
-    sqlx::query_as::<_, RecurringRule>(&format!(
+    sqlx::query_as::<_, RecurringRule>(super::const_sql(format!(
         "SELECT {RULE_COLUMNS} FROM recurring_rules WHERE id = $1 AND user_id = $2"
-    ))
+    )))
     .bind(id)
     .bind(user_id)
     .fetch_optional(pool)
@@ -104,13 +104,13 @@ pub async fn update(
     yearly_day: Option<i16>,
     next_run_at: Date,
 ) -> Result<Option<RecurringRule>, AppError> {
-    sqlx::query_as::<_, RecurringRule>(&format!(
+    sqlx::query_as::<_, RecurringRule>(super::const_sql(format!(
         "UPDATE recurring_rules SET name = $3, amount = $4, merchant_name = $5, \
          payment_method = $6, budget_id = $7, budget_category_id = $8, cadence = $9, \
          weekday = $10, day_of_month = $11, yearly_month = $12, yearly_day = $13, \
          next_run_at = $14, needs_attention = FALSE, updated_at = NOW() \
          WHERE id = $1 AND user_id = $2 RETURNING {RULE_COLUMNS}"
-    ))
+    )))
     .bind(id)
     .bind(user_id)
     .bind(name)
@@ -224,11 +224,11 @@ pub async fn find_upcoming(
     user_id: Uuid,
     horizon: Date,
 ) -> Result<Vec<RecurringRule>, AppError> {
-    sqlx::query_as::<_, RecurringRule>(&format!(
+    sqlx::query_as::<_, RecurringRule>(super::const_sql(format!(
         "SELECT {RULE_COLUMNS} FROM recurring_rules \
          WHERE user_id = $1 AND is_active AND NOT needs_attention \
          AND next_run_at <= $2 ORDER BY next_run_at ASC"
-    ))
+    )))
     .bind(user_id)
     .bind(horizon)
     .fetch_all(pool)

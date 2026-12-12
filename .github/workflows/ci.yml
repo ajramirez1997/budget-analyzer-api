@@ -41,8 +41,7 @@ jobs:
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
       - name: Audit dependencies
-        # Cargo.lock records optional SQLx MySQL/SQLite backends; this service only enables PostgreSQL.
-        run: cargo audit --ignore RUSTSEC-2026-0459 --ignore RUSTSEC-2023-0071
+        run: cargo audit
       - name: Scan for secrets
         uses: gitleaks/gitleaks-action@v2
         env:

@@ -33,14 +33,14 @@ pub async fn create(
     user_id: Uuid,
     new: NewReceipt<'_>,
 ) -> Result<Receipt, AppError> {
-    sqlx::query_as::<_, Receipt>(&format!(
+    sqlx::query_as::<_, Receipt>(super::const_sql(format!(
         "INSERT INTO receipts \
          (id, user_id, storage_key, original_filename, mime_type, file_size_bytes, \
           status, budget_id, user_description, user_notes, uploaded_at) \
          VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, NOW()) \
          RETURNING {}",
         RECEIPT_COLUMNS
-    ))
+    )))
     .bind(Uuid::new_v4())
     .bind(user_id)
     .bind(new.storage_key)
@@ -61,10 +61,10 @@ pub async fn find_owned(
     user_id: Uuid,
     id: Uuid,
 ) -> Result<Option<Receipt>, AppError> {
-    sqlx::query_as::<_, Receipt>(&format!(
+    sqlx::query_as::<_, Receipt>(super::const_sql(format!(
         "SELECT {} FROM receipts WHERE id = $1 AND user_id = $2",
         RECEIPT_COLUMNS
-    ))
+    )))
     .bind(id)
     .bind(user_id)
     .fetch_optional(pool)
@@ -116,7 +116,7 @@ pub async fn list_for_user(
     param_count += 1;
     query.push_str(&format!(" OFFSET ${}", param_count));
 
-    let mut query_builder = sqlx::query_as::<_, Receipt>(&query).bind(user_id);
+    let mut query_builder = sqlx::query_as::<_, Receipt>(sqlx::AssertSqlSafe(query)).bind(user_id);
 
     if !statuses.is_empty() {
         query_builder = query_builder.bind(statuses);
@@ -141,7 +141,7 @@ pub async fn count_for_user(
         query.push_str(&format!(" AND status = ANY(${})", param_count));
     }
 
-    let mut query_builder = sqlx::query_scalar::<_, i64>(&query).bind(user_id);
+    let mut query_builder = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(query)).bind(user_id);
 
     if !statuses.is_empty() {
         query_builder = query_builder.bind(statuses);
@@ -158,7 +158,7 @@ pub async fn update_with_ocr(
     ocr_raw_text: &str,
     extracted_data: &serde_json::Value,
 ) -> Result<Option<Receipt>, AppError> {
-    sqlx::query_as::<_, Receipt>(&format!(
+    sqlx::query_as::<_, Receipt>(super::const_sql(format!(
         "UPDATE receipts SET \
          ocr_raw_text = $3, \
          extracted_data = $4, \
@@ -168,7 +168,7 @@ pub async fn update_with_ocr(
          WHERE id = $1 AND user_id = $2 \
          RETURNING {}",
         RECEIPT_COLUMNS
-    ))
+    )))
     .bind(id)
     .bind(user_id)
     .bind(ocr_raw_text)
@@ -275,11 +275,11 @@ pub async fn create_item(
     unit_price: Decimal,
 ) -> Result<ReceiptItem, AppError> {
     let line_total = (quantity * unit_price).round_dp(2);
-    sqlx::query_as::<_, ReceiptItem>(&format!(
+    sqlx::query_as::<_, ReceiptItem>(super::const_sql(format!(
         "INSERT INTO receipt_items (id, receipt_id, name, quantity, unit_price, line_total) \
          VALUES ($1, $2, $3, $4, $5, $6) RETURNING {}",
         RECEIPT_ITEM_COLUMNS
-    ))
+    )))
     .bind(Uuid::new_v4())
     .bind(receipt_id)
     .bind(name)

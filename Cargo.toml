@@ -22,7 +22,7 @@ base64 = "0.22"
 dotenvy = "0.15"
 governor = "0.6"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
-object_store = { version = "0.12", features = ["aws"] }
+object_store = { version = "0.14", default-features = false, features = ["aws"] }
 rand = "0.8"
 regex = "1.10"
 reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream"] }
@@ -30,7 +30,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10"
 rust_decimal = { version = "1", features = ["serde", "serde-with-str"] }
-sqlx = { version = "0.8", default-features = false, features = ["derive", "migrate", "postgres", "runtime-tokio-rustls", "rust_decimal", "time", "uuid"] }
+sqlx = { version = "0.9", default-features = false, features = ["derive", "json", "migrate", "postgres", "runtime-tokio", "tls-rustls-ring", "rust_decimal", "time", "uuid"] }
 thiserror = "2"
 time = { version = "0.3", features = ["serde"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }

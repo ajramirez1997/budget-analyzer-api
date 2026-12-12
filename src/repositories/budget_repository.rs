@@ -11,10 +11,10 @@ const BUDGET_COLUMNS: &str =
 /// Returns the user's active (non-archived) budgets, newest first, for
 /// selectors and the dashboard.
 pub async fn list_for_user(pool: &PgPool, user_id: Uuid) -> Result<Vec<Budget>, AppError> {
-    sqlx::query_as::<_, Budget>(&format!(
+    sqlx::query_as::<_, Budget>(super::const_sql(format!(
         "SELECT {BUDGET_COLUMNS} FROM budgets WHERE user_id = $1 AND archived_at IS NULL \
          ORDER BY created_at DESC, name ASC"
-    ))
+    )))
     .bind(user_id)
     .fetch_all(pool)
     .await
@@ -23,10 +23,10 @@ pub async fn list_for_user(pool: &PgPool, user_id: Uuid) -> Result<Vec<Budget>, 
 
 /// Returns every budget including archived ones, for the Settings screen.
 pub async fn list_all_for_user(pool: &PgPool, user_id: Uuid) -> Result<Vec<Budget>, AppError> {
-    sqlx::query_as::<_, Budget>(&format!(
+    sqlx::query_as::<_, Budget>(super::const_sql(format!(
         "SELECT {BUDGET_COLUMNS} FROM budgets WHERE user_id = $1 \
          ORDER BY archived_at DESC NULLS FIRST, created_at DESC, name ASC"
-    ))
+    )))
     .bind(user_id)
     .fetch_all(pool)
     .await
@@ -116,9 +116,9 @@ pub async fn restore(pool: &PgPool, user_id: Uuid, id: Uuid) -> Result<bool, App
 /// Fetches a budget by primary key without an ownership filter; callers must
 /// verify ownership before exposing or mutating the result.
 pub async fn find_by_id(pool: &PgPool, id: Uuid) -> Result<Option<Budget>, AppError> {
-    sqlx::query_as::<_, Budget>(&format!(
+    sqlx::query_as::<_, Budget>(super::const_sql(format!(
         "SELECT {BUDGET_COLUMNS} FROM budgets WHERE id = $1"
-    ))
+    )))
     .bind(id)
     .fetch_optional(pool)
     .await
@@ -132,9 +132,9 @@ pub async fn find_owned(
     user_id: Uuid,
     id: Uuid,
 ) -> Result<Option<Budget>, AppError> {
-    sqlx::query_as::<_, Budget>(&format!(
+    sqlx::query_as::<_, Budget>(super::const_sql(format!(
         "SELECT {BUDGET_COLUMNS} FROM budgets WHERE id = $1 AND user_id = $2"
-    ))
+    )))
     .bind(id)
     .bind(user_id)
     .fetch_optional(pool)
@@ -162,9 +162,9 @@ pub async fn find_by_name(
     user_id: Uuid,
     name: &str,
 ) -> Result<Option<Budget>, AppError> {
-    sqlx::query_as::<_, Budget>(&format!(
+    sqlx::query_as::<_, Budget>(super::const_sql(format!(
         "SELECT {BUDGET_COLUMNS} FROM budgets WHERE user_id = $1 AND name = $2"
-    ))
+    )))
     .bind(user_id)
     .bind(name)
     .fetch_optional(pool)
@@ -181,10 +181,10 @@ pub async fn create(
     spending_limit: Decimal,
     currency: &str,
 ) -> Result<Budget, AppError> {
-    sqlx::query_as::<_, Budget>(&format!(
+    sqlx::query_as::<_, Budget>(super::const_sql(format!(
         "INSERT INTO budgets (id, user_id, name, spending_limit, currency) \
          VALUES ($1, $2, $3, $4, $5) RETURNING {BUDGET_COLUMNS}"
-    ))
+    )))
     .bind(Uuid::new_v4())
     .bind(user_id)
     .bind(name)
@@ -205,11 +205,11 @@ pub async fn update(
     spending_limit: Decimal,
     currency: &str,
 ) -> Result<Option<Budget>, AppError> {
-    sqlx::query_as::<_, Budget>(&format!(
+    sqlx::query_as::<_, Budget>(super::const_sql(format!(
         "UPDATE budgets SET name = $3, spending_limit = $4, currency = $5, \
          updated_at = NOW() WHERE id = $1 AND user_id = $2 \
          RETURNING {BUDGET_COLUMNS}"
-    ))
+    )))
     .bind(id)
     .bind(user_id)
     .bind(name)

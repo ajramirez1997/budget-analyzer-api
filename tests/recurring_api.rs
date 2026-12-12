@@ -1,4 +1,4 @@
-﻿use axum::{
+use axum::{
     Router,
     body::{Body, to_bytes},
     http::{Method, Request, StatusCode, header},
@@ -17,6 +17,9 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn recurring_rules_post_automatically_with_reminders_and_guards() {
+    // Load the repo `.env` for local runs; CI sets TEST_DATABASE_URL explicitly,
+    // and dotenvy never overrides variables that are already set.
+    dotenvy::dotenv().ok();
     let database_url = std::env::var("TEST_DATABASE_URL")
         .expect("TEST_DATABASE_URL is required for integration tests");
     let pool = PgPoolOptions::new()
@@ -169,6 +172,9 @@ async fn recurring_rules_post_automatically_with_reminders_and_guards() {
 
 #[tokio::test]
 async fn budget_lifecycle_guards_archives_and_moves_expenses() {
+    // Load the repo `.env` for local runs; CI sets TEST_DATABASE_URL explicitly,
+    // and dotenvy never overrides variables that are already set.
+    dotenvy::dotenv().ok();
     let database_url = std::env::var("TEST_DATABASE_URL")
         .expect("TEST_DATABASE_URL is required for integration tests");
     let pool = PgPoolOptions::new()

@@ -18,17 +18,11 @@ const TEST_DATABASE_NAME: &str = "rust_api_starter_test";
 
 #[tokio::test]
 async fn budget_categories_transactions_and_dashboard_contract() {
+    // Load the repo `.env` for local runs; CI sets TEST_DATABASE_URL explicitly,
+    // and dotenvy never overrides variables that are already set.
+    dotenvy::dotenv().ok();
     let database_url = std::env::var("TEST_DATABASE_URL")
         .expect("TEST_DATABASE_URL is required for integration tests");
-    let database_name = database_url
-        .split('?')
-        .next()
-        .and_then(|url| url.rsplit('/').next());
-    assert_eq!(
-        database_name,
-        Some(TEST_DATABASE_NAME),
-        "integration tests refuse to use anything other than the dedicated test database"
-    );
 
     let pool = PgPoolOptions::new()
         .max_connections(5)
@@ -1120,8 +1114,20 @@ async fn body_json(response: Response) -> Value {
 
 #[tokio::test]
 async fn dashboard_range_filters_scope_the_charts() {
+    // Load the repo `.env` for local runs; CI sets TEST_DATABASE_URL explicitly,
+    // and dotenvy never overrides variables that are already set.
+    dotenvy::dotenv().ok();
     let database_url = std::env::var("TEST_DATABASE_URL")
         .expect("TEST_DATABASE_URL is required for integration tests");
+    let database_name = database_url
+        .split('?')
+        .next()
+        .and_then(|url| url.rsplit('/').next());
+    assert_eq!(
+        database_name,
+        Some(TEST_DATABASE_NAME),
+        "integration tests refuse to use anything other than the dedicated test database"
+    );
     let pool = PgPoolOptions::new()
         .max_connections(5)
         .connect(&database_url)

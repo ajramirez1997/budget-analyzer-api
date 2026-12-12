@@ -16,6 +16,9 @@ const TEST_DATABASE_NAME: &str = "rust_api_starter_test";
 
 #[tokio::test]
 async fn authentication_security_and_documentation_contract() {
+    // Load the repo `.env` for local runs; CI sets TEST_DATABASE_URL explicitly,
+    // and dotenvy never overrides variables that are already set.
+    dotenvy::dotenv().ok();
     let database_url = std::env::var("TEST_DATABASE_URL")
         .expect("TEST_DATABASE_URL is required for integration tests");
     let database_name = database_url

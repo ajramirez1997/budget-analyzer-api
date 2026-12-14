@@ -18,7 +18,7 @@ use crate::{
     },
     errors::{AppError, ErrorResponse},
     models::user::{AuthenticatedUser, User},
-    services::{admin_user_service, authorization},
+    services::{admin_user_service, auth_service, authorization},
     state::AppState,
 };
 
@@ -284,6 +284,62 @@ pub async fn delete_user(
     Ok(Json(ApiResponse::success("User deleted", EmptyData {})))
 }
 
+/// Restores a pending-deletion account within its grace period, reactivating
+/// it with its original email (refused if that email was re-registered).
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/users/{user_id}/restore",
+    params(("user_id" = Uuid, Path, description = "User identifier")),
+    responses(
+        (status = 200, description = "Account restored with its original email", body = ApiResponse<UserResponse>),
+        (status = 403, description = "Permission denied"),
+        (status = 404, description = "User not found"),
+        (status = 422, description = "Account is not pending deletion or its original email is now in use", body = ErrorResponse)
+    ),
+    security(("sessionCookie" = []))
+)]
+pub async fn restore_user(
+    State(state): State<AppState>,
+    Extension(authenticated): Extension<AuthenticatedUser>,
+    Path(user_id): Path<Uuid>,
+) -> Result<Json<ApiResponse<UserResponse>>, AppError> {
+    authorization::require_permission(&state.pool, &authenticated.role, "users:write").await?;
+    let user =
+        auth_service::restore_deleted_account(&state.pool, authenticated.id, user_id).await?;
+    Ok(Json(ApiResponse::success(
+        "User restored",
+        user_response(&user)?,
+    )))
+}
+
+/// Immediately and permanently deletes a pending-deletion account instead of
+/// waiting for the scheduled purge. Receipt files on disk (object storage) are
+/// NOT removed; only the database rows are.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/admin/users/{user_id}/purge",
+    params(("user_id" = Uuid, Path, description = "User identifier")),
+    responses(
+        (status = 200, description = "User purged", body = ApiResponse<EmptyData>),
+        (status = 403, description = "Permission denied; administrators cannot purge themselves or the last administrator"),
+        (status = 404, description = "User not found")
+    ),
+    security(("sessionCookie" = []))
+)]
+pub async fn purge_user(
+    State(state): State<AppState>,
+    Extension(authenticated): Extension<AuthenticatedUser>,
+    Path(user_id): Path<Uuid>,
+) -> Result<Json<ApiResponse<EmptyData>>, AppError> {
+    authorization::require_permission(&state.pool, &authenticated.role, "users:write").await?;
+    // Reuses the admin delete path so its guards (no self-purge, no purging
+    // the last active administrator) hold. Receipt files on disk are not touched.
+    if !admin_user_service::delete_user(&state.pool, user_id, authenticated.id).await? {
+        return Err(AppError::NotFound);
+    }
+    Ok(Json(ApiResponse::success("User purged", EmptyData {})))
+}
+
 /// Maps a database user to its API response, formatting `created_at` as RFC 3339.
 fn user_response(user: &User) -> Result<UserResponse, AppError> {
     let created_at = user
@@ -299,6 +355,7 @@ fn user_response(user: &User) -> Result<UserResponse, AppError> {
         email: user.email.clone(),
         role: user.role.clone(),
         is_active: user.is_active,
+        share_prices: user.share_prices,
         email_verified: user.email_verified_at.is_some(),
         created_at,
     })

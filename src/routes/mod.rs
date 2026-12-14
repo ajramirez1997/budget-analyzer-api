@@ -1,18 +1,21 @@
 use crate::{
+    handlers::admin_settings_handler,
     handlers::admin_user_handler,
     handlers::auth_handler,
     handlers::budget_handler,
     handlers::category_handler,
     handlers::health_handler,
+    handlers::price_watch_handler,
     handlers::receipt_handler,
     handlers::recurring_handler,
+    handlers::report_handler,
     handlers::transaction_handler,
     middleware::{authentication, rate_limit},
     state::AppState,
 };
 use axum::{
     Router, middleware,
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use tower_http::limit::RequestBodyLimitLayer;
 
@@ -44,7 +47,9 @@ pub fn router(state: AppState) -> Router<AppState> {
     let authenticated = Router::new()
         .route(
             "/api/v1/auth/me",
-            get(auth_handler::current_user).patch(auth_handler::update_profile),
+            get(auth_handler::current_user)
+                .patch(auth_handler::update_profile)
+                .delete(auth_handler::delete_own_account),
         )
         .route("/api/v1/auth/logout", post(auth_handler::logout))
         .route(
@@ -81,6 +86,22 @@ pub fn router(state: AppState) -> Router<AppState> {
             get(transaction_handler::item_price_history),
         )
         .route(
+            "/api/v1/transactions/export.csv",
+            get(transaction_handler::export_csv),
+        )
+        .route(
+            "/api/v1/reports/spending",
+            get(report_handler::spending_report),
+        )
+        .route(
+            "/api/v1/reports/merchants",
+            get(report_handler::top_merchants),
+        )
+        .route(
+            "/api/v1/reports/ai-insights",
+            get(report_handler::get_ai_insights).post(report_handler::generate_ai_insights),
+        )
+        .route(
             "/api/v1/transactions",
             get(transaction_handler::list_transactions)
                 .post(transaction_handler::create_transaction),
@@ -90,6 +111,18 @@ pub fn router(state: AppState) -> Router<AppState> {
             get(transaction_handler::get_transaction)
                 .patch(transaction_handler::update_transaction)
                 .delete(transaction_handler::delete_transaction),
+        )
+        .route(
+            "/api/v1/price-watch/summary",
+            get(price_watch_handler::list_summary),
+        )
+        .route(
+            "/api/v1/price-watch/item",
+            get(price_watch_handler::item_history),
+        )
+        .route(
+            "/api/v1/price-watch/nearby",
+            get(price_watch_handler::nearby_deals),
         )
         .route(
             "/api/v1/recurring",
@@ -182,6 +215,11 @@ pub fn router(state: AppState) -> Router<AppState> {
     let admin = Router::new()
         .route("/api/v1/admin/ping", get(auth_handler::admin_ping))
         .route(
+            "/api/v1/admin/settings",
+            get(admin_settings_handler::get_settings)
+                .patch(admin_settings_handler::update_settings),
+        )
+        .route(
             "/api/v1/admin/users",
             get(admin_user_handler::list_users).post(admin_user_handler::create_user),
         )
@@ -194,6 +232,14 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/admin/users/{user_id}/status",
             axum::routing::patch(admin_user_handler::set_user_status),
+        )
+        .route(
+            "/api/v1/admin/users/{user_id}/restore",
+            post(admin_user_handler::restore_user),
+        )
+        .route(
+            "/api/v1/admin/users/{user_id}/purge",
+            delete(admin_user_handler::purge_user),
         )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

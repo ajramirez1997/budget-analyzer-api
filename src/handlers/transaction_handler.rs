@@ -2,7 +2,10 @@ use axum::{
     Extension, Json,
     extract::{Path, Query, State},
     http::StatusCode,
+    response::IntoResponse,
 };
+use serde::Deserialize;
+use time::Date;
 use uuid::Uuid;
 
 use crate::{
@@ -73,6 +76,14 @@ pub async fn form_options(
     )))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct TransactionExportQuery {
+    /// Inclusive range start (`YYYY-MM-DD`); omitted = no lower bound.
+    pub from: Option<String>,
+    /// Inclusive range end (`YYYY-MM-DD`); omitted = no upper bound.
+    pub to: Option<String>,
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/transactions/item-price-history",
@@ -100,10 +111,65 @@ pub async fn item_price_history(
         query.exclude_transaction_id,
     )
     .await?;
+
     Ok(Json(ApiResponse::success(
         "Request completed successfully",
         data,
     )))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/transactions/export.csv",
+    params(
+        ("from" = Option<String>, Query, description = "Inclusive range start (YYYY-MM-DD)"),
+        ("to" = Option<String>, Query, description = "Inclusive range end (YYYY-MM-DD)")
+    ),
+    responses(
+        (status = 200, description = "CSV export of the user's transactions", body = String),
+        (status = 401, description = "Authentication required"),
+        (status = 422, description = "Validation failed", body = crate::errors::ErrorResponse)
+    ),
+    security(("sessionCookie" = []))
+)]
+/// Streams the user's transactions as an RFC 4180 CSV download.
+pub async fn export_csv(
+    State(state): State<AppState>,
+    Extension(authenticated): Extension<AuthenticatedUser>,
+    Query(query): Query<TransactionExportQuery>,
+) -> Result<axum::response::Response, AppError> {
+    let parse_date_param =
+        |name: &'static str, value: Option<&String>| -> Result<Option<Date>, AppError> {
+            match value {
+                Some(raw) if !raw.trim().is_empty() => crate::dto::validation::parse_date(raw)
+                    .map(Some)
+                    .ok_or_else(|| {
+                        AppError::Validation(std::collections::BTreeMap::from([(
+                            name.to_owned(),
+                            vec!["Must be a valid date (YYYY-MM-DD)".to_owned()],
+                        )]))
+                    }),
+                _ => Ok(None),
+            }
+        };
+    let from = parse_date_param("from", query.from.as_ref())?;
+    let to = parse_date_param("to", query.to.as_ref())?;
+
+    let (csv, filename) =
+        transaction_service::export_csv(&state.pool, authenticated.id, from, to).await?;
+
+    let headers = [
+        (
+            axum::http::header::CONTENT_TYPE,
+            "text/csv; charset=utf-8".to_string(),
+        ),
+        (
+            axum::http::header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{filename}\""),
+        ),
+    ];
+
+    Ok((StatusCode::OK, headers, csv).into_response())
 }
 
 #[utoipa::path(

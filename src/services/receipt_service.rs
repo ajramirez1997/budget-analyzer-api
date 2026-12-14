@@ -21,7 +21,9 @@ use crate::{
     repositories::{
         budget_repository, category_repository, receipt_repository, transaction_repository,
     },
-    services::{ocr_service, presenters, storage_service, transaction_service},
+    services::{
+        app_settings_service, ocr_service, presenters, storage_service, transaction_service,
+    },
 };
 
 const ALLOWED_MIME_TYPES: &[&str] = &["image/jpeg", "image/png", "image/webp", "application/pdf"];
@@ -133,14 +135,17 @@ pub async fn upload_receipt(
     validate_uploaded_file(&mime_type, file_size_bytes, &file_data)?;
 
     // Monthly quota: bounds storage growth and, transitively, AI extraction
-    // calls (at most MAX_OCR_ATTEMPTS per receipt).
+    // calls (at most MAX_OCR_ATTEMPTS per receipt). The limit is admin-editable.
+    let monthly_quota = app_settings_service::get_i64(pool, "receipt_monthly_quota")
+        .await
+        .unwrap_or(RECEIPT_MONTHLY_QUOTA);
     let uploaded_this_month = receipt_repository::count_uploaded_this_month(pool, user_id).await?;
-    if uploaded_this_month >= RECEIPT_MONTHLY_QUOTA {
+    if uploaded_this_month >= monthly_quota {
         return Err(validation_error(
             "receipt",
             format!(
                 "Monthly receipt limit reached ({}). Try again next month or delete receipts you no longer need.",
-                RECEIPT_MONTHLY_QUOTA
+                monthly_quota
             ),
         ));
     }

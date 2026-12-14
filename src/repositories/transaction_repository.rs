@@ -52,6 +52,44 @@ pub struct CategoryBreakdownRow {
     pub total: Decimal,
 }
 
+/// One transaction row for the CSV export, with its category name resolved.
+#[derive(Debug, sqlx::FromRow)]
+pub struct TransactionExportRow {
+    pub transaction_date: Date,
+    pub merchant_name: Option<String>,
+    pub description: String,
+    pub category_name: String,
+    pub payment_method: String,
+    pub amount: Decimal,
+    pub notes: Option<String>,
+}
+
+/// Every transaction for the CSV export, optionally restricted to a date
+/// window (`from`/`to` inclusive), oldest first.
+pub async fn list_for_export(
+    pool: &PgPool,
+    user_id: Uuid,
+    from: Option<Date>,
+    to: Option<Date>,
+) -> Result<Vec<TransactionExportRow>, AppError> {
+    sqlx::query_as::<_, TransactionExportRow>(
+        "SELECT t.transaction_date, t.merchant_name, t.description, \
+                bc.name AS category_name, t.payment_method, t.amount, t.notes \
+         FROM transactions t \
+         JOIN budget_categories bc ON bc.id = t.budget_category_id \
+         WHERE t.user_id = $1 \
+         AND ($2::date IS NULL OR t.transaction_date >= $2) \
+         AND ($3::date IS NULL OR t.transaction_date <= $3) \
+         ORDER BY t.transaction_date, t.created_at",
+    )
+    .bind(user_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await
+    .map_err(AppError::from)
+}
+
 /// Returns one page of the user's transactions (newest first) together with the
 /// total count, running the list and count queries concurrently.
 pub async fn list_page(

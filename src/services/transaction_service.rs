@@ -424,3 +424,61 @@ fn group_items(items: Vec<TransactionItem>) -> HashMap<Uuid, Vec<TransactionItem
     }
     grouped
 }
+
+/// Builds the transactions CSV export: one row per transaction, RFC 4180
+/// quoting, oldest first. Returns the CSV body and a download filename.
+pub async fn export_csv(
+    pool: &PgPool,
+    user_id: Uuid,
+    from: Option<Date>,
+    to: Option<Date>,
+) -> Result<(String, String), AppError> {
+    if let (Some(from), Some(to)) = (from, to)
+        && from > to
+    {
+        return Err(AppError::Validation(std::collections::BTreeMap::from([(
+            "from".to_owned(),
+            vec!["Must be on or before the end date".to_owned()],
+        )])));
+    }
+
+    let rows = transaction_repository::list_for_export(pool, user_id, from, to).await?;
+
+    let mut csv =
+        String::from("Date,Merchant,Description,Category,Payment Method,Amount,Notes\r\n");
+    for row in &rows {
+        csv.push_str(&csv_field(&format_date(row.transaction_date)));
+        csv.push(',');
+        csv.push_str(&csv_field(row.merchant_name.as_deref().unwrap_or("")));
+        csv.push(',');
+        csv.push_str(&csv_field(&row.description));
+        csv.push(',');
+        csv.push_str(&csv_field(&row.category_name));
+        csv.push(',');
+        csv.push_str(&csv_field(&row.payment_method));
+        csv.push(',');
+        csv.push_str(&row.amount.to_string());
+        csv.push(',');
+        csv.push_str(&csv_field(row.notes.as_deref().unwrap_or("")));
+        csv.push_str("\r\n");
+    }
+
+    let filename = match (from, to) {
+        (Some(from), Some(to)) => format!("transactions-{from}-to-{to}.csv"),
+        (Some(from), None) => format!("transactions-from-{from}.csv"),
+        (None, Some(to)) => format!("transactions-until-{to}.csv"),
+        (None, None) => "transactions.csv".to_owned(),
+    };
+
+    Ok((csv, filename))
+}
+
+/// Quotes one CSV field per RFC 4180: fields containing commas, quotes, or
+/// line breaks are wrapped in quotes and embedded quotes are doubled.
+fn csv_field(value: &str) -> String {
+    if value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}

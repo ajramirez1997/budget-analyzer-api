@@ -18,7 +18,7 @@ pub async fn create_user(
     sqlx::query_as::<_, User>(
         "INSERT INTO users (id, name, email, password_hash) \
          VALUES ($1, $2, $3, $4) \
-         RETURNING id, name, email, password_hash, role, is_active, email_verified_at, created_at",
+         RETURNING id, name, email, password_hash, role, is_active, share_prices, email_verified_at, created_at, deleted_at, deleted_email",
     )
     .bind(Uuid::new_v4())
     .bind(name)
@@ -32,7 +32,7 @@ pub async fn create_user(
 /// Looks up a user by case-insensitive email, used for login and duplicate checks.
 pub async fn find_by_email(pool: &PgPool, email: &str) -> Result<Option<User>, AppError> {
     sqlx::query_as::<_, User>(
-        "SELECT id, name, email, password_hash, role, is_active, email_verified_at, created_at \
+        "SELECT id, name, email, password_hash, role, is_active, share_prices, email_verified_at, created_at, deleted_at, deleted_email \
          FROM users WHERE LOWER(email) = $1",
     )
     .bind(email)
@@ -44,7 +44,7 @@ pub async fn find_by_email(pool: &PgPool, email: &str) -> Result<Option<User>, A
 /// Fetches a user by primary key.
 pub async fn find_by_id(pool: &PgPool, id: Uuid) -> Result<Option<User>, AppError> {
     sqlx::query_as::<_, User>(
-        "SELECT id, name, email, password_hash, role, is_active, email_verified_at, created_at \
+        "SELECT id, name, email, password_hash, role, is_active, share_prices, email_verified_at, created_at, deleted_at, deleted_email \
          FROM users WHERE id = $1",
     )
     .bind(id)
@@ -55,12 +55,15 @@ pub async fn find_by_id(pool: &PgPool, id: Uuid) -> Result<Option<User>, AppErro
 
 /// Updates a user's own profile in a transaction; an email change clears the
 /// verification stamp and purges pending auth tokens, forcing re-verification.
-/// Returns the updated user plus the `email_changed` flag, or `None` if missing.
+/// An optional `share_prices` value updates the community price-sharing choice;
+/// `None` leaves the stored choice unchanged. Returns the updated user plus the
+/// `email_changed` flag, or `None` if missing.
 pub async fn update_profile(
     pool: &PgPool,
     user_id: Uuid,
     name: &str,
     email: &str,
+    share_prices: Option<bool>,
 ) -> Result<Option<(User, bool)>, AppError> {
     let mut transaction = pool.begin().await?;
     let current_email =
@@ -77,13 +80,15 @@ pub async fn update_profile(
     let user = sqlx::query_as::<_, User>(
         "UPDATE users SET name = $2, email = $3, \
          email_verified_at = CASE WHEN $4 THEN NULL ELSE email_verified_at END, \
+         share_prices = COALESCE($5, share_prices), \
          updated_at = NOW() WHERE id = $1 \
-         RETURNING id, name, email, password_hash, role, is_active, email_verified_at, created_at",
+         RETURNING id, name, email, password_hash, role, is_active, share_prices, email_verified_at, created_at, deleted_at, deleted_email",
     )
     .bind(user_id)
     .bind(name)
     .bind(email)
     .bind(email_changed)
+    .bind(share_prices)
     .fetch_one(&mut *transaction)
     .await?;
 
@@ -106,7 +111,7 @@ pub async fn list_users_page(
 ) -> Result<(Vec<User>, i64), AppError> {
     let (users, total_items) = tokio::try_join!(
         sqlx::query_as::<_, User>(
-            "SELECT id, name, email, password_hash, role, is_active, email_verified_at, created_at \
+            "SELECT id, name, email, password_hash, role, is_active, share_prices, email_verified_at, created_at, deleted_at, deleted_email \
              FROM users ORDER BY created_at DESC, id LIMIT $1 OFFSET $2",
         )
         .bind(limit)
@@ -128,7 +133,7 @@ pub async fn create_user_with_role(
     sqlx::query_as::<_, User>(
         "INSERT INTO users (id, name, email, password_hash, role) \
          VALUES ($1, $2, $3, $4, $5) \
-         RETURNING id, name, email, password_hash, role, is_active, email_verified_at, created_at",
+         RETURNING id, name, email, password_hash, role, is_active, share_prices, email_verified_at, created_at, deleted_at, deleted_email",
     )
     .bind(Uuid::new_v4())
     .bind(name)
@@ -184,7 +189,7 @@ pub async fn update_user_as_admin(
         "UPDATE users SET name = $2, email = $3, role = $4, \
          email_verified_at = CASE WHEN $5 THEN NULL ELSE email_verified_at END, \
          updated_at = NOW() WHERE id = $1 \
-         RETURNING id, name, email, password_hash, role, is_active, email_verified_at, created_at",
+         RETURNING id, name, email, password_hash, role, is_active, share_prices, email_verified_at, created_at, deleted_at, deleted_email",
     )
     .bind(user_id)
     .bind(name)
@@ -285,7 +290,7 @@ pub async fn set_user_active_as_admin(
 
     let user = sqlx::query_as::<_, User>(
         "UPDATE users SET is_active = $2, updated_at = NOW() WHERE id = $1 \
-         RETURNING id, name, email, password_hash, role, is_active, email_verified_at, created_at",
+         RETURNING id, name, email, password_hash, role, is_active, share_prices, email_verified_at, created_at, deleted_at, deleted_email",
     )
     .bind(user_id)
     .bind(is_active)
@@ -367,7 +372,8 @@ pub async fn create_session(
 }
 
 /// Resolves an unexpired session joined with an active user into an
-/// `AuthenticatedUser`; expired sessions and deactivated users yield `None`.
+/// `AuthenticatedUser`; expired sessions, deactivated users, and
+/// pending-deletion accounts yield `None`.
 pub async fn find_active_session(
     pool: &PgPool,
     session_id: Uuid,
@@ -375,7 +381,8 @@ pub async fn find_active_session(
     sqlx::query_as::<_, (Uuid, Uuid, String, String, String)>(
         "SELECT s.id, u.id, u.email, u.role, s.csrf_token \
          FROM sessions s JOIN users u ON u.id = s.user_id \
-         WHERE s.id = $1 AND s.expires_at > NOW() AND u.is_active = TRUE",
+         WHERE s.id = $1 AND s.expires_at > NOW() AND u.is_active = TRUE \
+          AND u.deleted_at IS NULL",
     )
     .bind(session_id)
     .fetch_optional(pool)
@@ -422,5 +429,89 @@ pub async fn change_password_and_revoke_sessions(
         .execute(&mut *transaction)
         .await?;
     transaction.commit().await?;
+    Ok(())
+}
+
+/// Marks an account as pending deletion: stamps `deleted_at`, deactivates the
+/// account so it can never log in, swaps `email` for the anonymized
+/// placeholder (freeing the address for fresh registration), and retains the
+/// original address in `deleted_email` for admin restore. A no-op for an
+/// already-deleted account, which surfaces as `NotFound` to the caller.
+pub async fn mark_pending_deletion(
+    pool: &PgPool,
+    user_id: Uuid,
+    deleted_email: &str,
+    anonymized_email: &str,
+) -> Result<(), AppError> {
+    let result = sqlx::query(
+        "UPDATE users SET deleted_at = NOW(), is_active = FALSE, email = $2, deleted_email = $3, \
+         updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(user_id)
+    .bind(anonymized_email)
+    .bind(deleted_email)
+    .execute(pool)
+    .await
+    .map_err(AppError::from)?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(())
+}
+
+/// Restores a pending-deletion account: clears the deletion stamp, reactivates
+/// the account, and moves `restored_email` back into `email`. A no-op for a
+/// live account, which surfaces as `NotFound` to the caller.
+pub async fn restore_pending_deletion(
+    pool: &PgPool,
+    user_id: Uuid,
+    restored_email: &str,
+) -> Result<(), AppError> {
+    let result = sqlx::query(
+        "UPDATE users SET deleted_at = NULL, is_active = TRUE, email = $2, deleted_email = NULL, \
+         updated_at = NOW() WHERE id = $1 AND deleted_at IS NOT NULL",
+    )
+    .bind(user_id)
+    .bind(restored_email)
+    .execute(pool)
+    .await
+    .map_err(AppError::from)?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(())
+}
+
+/// Hard-deletes every account pending deletion before `cutoff`; all child rows
+/// cascade through the existing foreign keys. Returns the number purged.
+pub async fn purge_deleted_before(pool: &PgPool, cutoff: OffsetDateTime) -> Result<u64, AppError> {
+    let result = sqlx::query("DELETE FROM users WHERE deleted_at IS NOT NULL AND deleted_at < $1")
+        .bind(cutoff)
+        .execute(pool)
+        .await
+        .map_err(AppError::from)?;
+    Ok(result.rows_affected())
+}
+
+/// Looks up a pending-deletion account by its retained original email, used to
+/// explain the lock to a correctly-authenticating former user at login.
+pub async fn find_deleted_by_email(pool: &PgPool, email: &str) -> Result<Option<User>, AppError> {
+    sqlx::query_as::<_, User>(
+        "SELECT id, name, email, password_hash, role, is_active, share_prices, email_verified_at, created_at, deleted_at, deleted_email \
+         FROM users WHERE deleted_email = $1",
+    )
+    .bind(email)
+    .fetch_optional(pool)
+    .await
+    .map_err(AppError::from)
+}
+
+/// Revokes every session for a user, forcing immediate logout on all devices.
+pub async fn delete_sessions_for_user(pool: &PgPool, user_id: Uuid) -> Result<(), AppError> {
+    sqlx::query("DELETE FROM sessions WHERE user_id = $1")
+        .bind(user_id)
+        .execute(pool)
+        .await
+        .map_err(AppError::from)?;
     Ok(())
 }

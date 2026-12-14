@@ -1,4 +1,5 @@
 pub mod admin_user_service;
+pub mod app_settings_service;
 pub mod auth_service;
 pub mod authorization;
 pub mod budget_service;
@@ -6,8 +7,10 @@ pub mod category_service;
 pub mod email_service;
 pub mod ocr_service;
 pub mod presenters;
+pub mod price_watch_service;
 pub mod receipt_service;
 pub mod recurring_service;
+pub mod report_service;
 pub mod storage_service;
 pub mod token_service;
 pub mod transaction_service;

@@ -39,6 +39,9 @@ pub struct ProfileUpdateRequest {
     pub name: String,
     #[schema(max_length = 254, format = Email)]
     pub email: String,
+    /// Community price sharing opt-out; omitted leaves the stored choice unchanged.
+    #[serde(default)]
+    pub share_prices: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -285,6 +288,7 @@ pub struct UserResponse {
     pub email: String,
     pub role: String,
     pub is_active: bool,
+    pub share_prices: bool,
     pub email_verified: bool,
     pub created_at: String,
 }
@@ -387,4 +391,27 @@ mod tests {
                 .contains_key("token")
         );
     }
+}
+
+/// One admin-editable app setting.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AdminSettingItem {
+    pub key: String,
+    pub value: String,
+}
+
+/// The admin-editable app settings.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AdminSettingsData {
+    pub settings: Vec<AdminSettingItem>,
+}
+
+/// Updates the admin-editable app settings. Values arrive as strings and are
+/// validated per key by the service.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateAppSettingsRequest {
+    pub receipt_monthly_quota: String,
+    pub price_deal_threshold_pct: String,
+    pub reminder_lead_days: String,
+    pub max_ocr_attempts: String,
 }

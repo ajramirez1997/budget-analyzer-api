@@ -13,12 +13,25 @@ use crate::{
     repositories::{
         budget_repository, category_repository, recurring_repository, transaction_repository,
         transaction_repository::{NewTransaction, NewTransactionItem},
+        user_repository,
     },
-    services::{email_service, presenters},
+    services::{app_settings_service, email_service, presenters},
 };
 
-/// How many days before an occurrence the "coming up" reminder fires.
+/// How many days before an occurrence the "coming up" reminder fires by
+/// default. Admin-editable via the `reminder_lead_days` app setting.
 const REMINDER_LEAD_DAYS: i64 = 5;
+
+/// Reads the admin-configurable reminder lead time, falling back to the
+/// default when the setting is absent or unreadable.
+async fn reminder_lead_days(pool: &PgPool) -> i64 {
+    app_settings_service::get_i64(pool, "reminder_lead_days")
+        .await
+        .unwrap_or(REMINDER_LEAD_DAYS)
+}
+/// How long a self-deleted account is kept for admin restore before the
+/// scheduled purge removes it for good.
+const ACCOUNT_DELETION_GRACE_DAYS: i64 = 60;
 /// Safety cap so malformed cadence data can never loop forever.
 const MAX_CATCH_UP_OCCURRENCES: u32 = 60;
 
@@ -202,7 +215,7 @@ pub async fn upcoming(
     user_id: Uuid,
 ) -> Result<crate::dto::budget::UpcomingRecurringData, AppError> {
     let today = OffsetDateTime::now_utc().date();
-    let horizon = today + Duration::days(REMINDER_LEAD_DAYS);
+    let horizon = today + Duration::days(reminder_lead_days(pool).await);
     let rules = recurring_repository::find_upcoming(pool, user_id, horizon).await?;
 
     let budgets = budget_repository::list_all_for_user(pool, user_id).await?;
@@ -254,7 +267,8 @@ pub async fn find_rule(
 
 /// The scheduler step: posts every due occurrence (catching up in order,
 /// capped), flags rules whose budget/category became unusable, generates
-/// reminders, and cleans up expired archived budgets.
+/// reminders, cleans up expired archived budgets, and purges accounts whose
+/// deletion grace period has passed.
 pub async fn process_due(
     pool: &PgPool,
     settings: &Settings,
@@ -287,6 +301,8 @@ pub async fn process_due(
 
     generate_reminders(pool, settings, today).await?;
     budget_repository::delete_expired_archived(pool, now - Duration::days(30)).await?;
+    user_repository::purge_deleted_before(pool, now - Duration::days(ACCOUNT_DELETION_GRACE_DAYS))
+        .await?;
     Ok(())
 }
 
@@ -360,7 +376,7 @@ async fn generate_reminders(
     settings: &Settings,
     today: Date,
 ) -> Result<(), AppError> {
-    let horizon = today + Duration::days(REMINDER_LEAD_DAYS);
+    let horizon = today + Duration::days(reminder_lead_days(pool).await);
     let scheduled = recurring_repository::find_upcoming_all(pool, horizon).await?;
 
     for ScheduledRule {

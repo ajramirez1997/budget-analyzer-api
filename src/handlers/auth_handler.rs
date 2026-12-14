@@ -38,8 +38,9 @@ pub struct CurrentSessionData {
     csrf_token: String,
 }
 
-#[derive(Serialize, ToSchema)]
-pub struct EmptyData {}
+/// Shared empty success payload, re-exported so existing `auth_handler::EmptyData`
+/// paths keep resolving after the local duplicate was unified with `dto::common`.
+pub use crate::dto::common::EmptyData;
 
 #[derive(Serialize, ToSchema)]
 pub struct VerificationRequestData {
@@ -187,10 +188,15 @@ pub async fn update_profile(
     Extension(authenticated): Extension<AuthenticatedUser>,
     ValidatedJson(payload): ValidatedJson<ProfileUpdateRequest>,
 ) -> Result<Json<ApiResponse<ProfileUpdateData>>, AppError> {
-    let (user, email_changed) =
-        auth_service::update_profile(&state.pool, &authenticated, &payload.name, &payload.email)
-            .await?
-            .ok_or(AppError::Unauthenticated)?;
+    let (user, email_changed) = auth_service::update_profile(
+        &state.pool,
+        &authenticated,
+        &payload.name,
+        &payload.email,
+        payload.share_prices,
+    )
+    .await?
+    .ok_or(AppError::Unauthenticated)?;
 
     let verification_email_sent = if email_changed && state.settings.smtp.is_some() {
         let token = token_service::issue(
@@ -221,6 +227,31 @@ pub async fn update_profile(
             user: user_response(&user)?,
             verification_email_sent,
         },
+    )))
+}
+
+/// Marks the authenticated account as pending deletion: the account locks
+/// immediately (every session is revoked), the email is freed for fresh
+/// registration, and all data is retained for the 60-day grace period until
+/// an admin restores it or the scheduled purge removes it.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/auth/me",
+    responses(
+        (status = 200, description = "Account scheduled for deletion; all sessions revoked", body = ApiResponse<EmptyData>),
+        (status = 401, description = "Authentication required"),
+        (status = 422, description = "Account is already deleted", body = ErrorResponse)
+    ),
+    security(("sessionCookie" = []))
+)]
+pub async fn delete_own_account(
+    State(state): State<AppState>,
+    Extension(authenticated): Extension<AuthenticatedUser>,
+) -> Result<Json<ApiResponse<EmptyData>>, AppError> {
+    auth_service::delete_own_account(&state.pool, authenticated.id).await?;
+    Ok(Json(ApiResponse::success(
+        "Account scheduled for deletion",
+        EmptyData {},
     )))
 }
 
@@ -444,6 +475,7 @@ fn user_response(user: &User) -> Result<UserResponse, AppError> {
         email: user.email.clone(),
         role: user.role.clone(),
         is_active: user.is_active,
+        share_prices: user.share_prices,
         email_verified: user.email_verified_at.is_some(),
         created_at,
     })

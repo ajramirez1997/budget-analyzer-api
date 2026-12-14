@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::{
     errors::AppError,
     repositories::{category_repository, receipt_repository},
-    services::{receipt_service::sniff_mime_type, storage_service},
+    services::{app_settings_service, receipt_service::sniff_mime_type, storage_service},
 };
 
 /// Individual line item extracted from a receipt.
@@ -22,10 +22,29 @@ pub struct ExtractedItem {
     pub line_total: Decimal,
 }
 
+/// Serializes the extracted date as a `YYYY-MM-DD` string — the `time` crate's
+/// default JSON form is a `[year, day-of-year]` array, which the UI cannot read.
+fn serialize_date<S: serde::Serializer>(
+    date: &Option<Date>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match date {
+        Some(date) => {
+            // The well-known ISO format needs no `format_description::parse`.
+            let formatted = date
+                .format(&time::format_description::well_known::Iso8601::DATE)
+                .unwrap_or_else(|_| "0000-01-01".to_owned());
+            serializer.serialize_str(&formatted)
+        }
+        None => serializer.serialize_none(),
+    }
+}
+
 /// Structured data extracted from a receipt.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExtractedReceipt {
     pub merchant: Option<String>,
+    #[serde(serialize_with = "serialize_date")]
     pub date: Option<Date>,
     #[serde(rename = "total")]
     pub total_amount: Option<Decimal>,
@@ -214,6 +233,16 @@ fn default_mock_structured() -> ExtractedReceipt {
             "merchant": 1.0, "total": 1.0, "date": 1.0, "payment_method": 1.0
         })),
     }
+}
+
+/// Runs a text-only chat completion through the configured AI provider
+/// failover chain, returning the assistant message content. Used by the
+/// insights feature; the prompt and response parsing stay with the caller.
+pub async fn complete_with_failover(
+    system_prompt: &str,
+    user_prompt: &str,
+) -> Result<String, AppError> {
+    llm_extraction::complete_with_failover(system_prompt, user_prompt).await
 }
 
 /// AI vision OCR provider: a multimodal LLM reads the receipt image directly
@@ -490,6 +519,37 @@ mod llm_extraction {
     /// provider's reason.
     pub(super) fn all_providers_failed_error(failures: &[String]) -> AppError {
         ai_error(format!("All AI providers failed — {}", failures.join("; ")))
+    }
+
+    /// Runs a text-only chat completion through the provider failover chain.
+    pub(super) async fn complete_with_failover(
+        system_prompt: &str,
+        user_prompt: &str,
+    ) -> Result<String, AppError> {
+        let chain = ai_chain()?;
+        let client = reqwest::Client::new();
+
+        let mut failures: Vec<String> = Vec::new();
+        for provider in &chain {
+            let request = serde_json::json!({
+                "model": provider.model,
+                "messages": [
+                    { "role": "system", "content": system_prompt },
+                    { "role": "user", "content": user_prompt },
+                ],
+                "temperature": 0.4,
+            });
+
+            match post_chat(&client, provider, &request).await {
+                Ok(content) => return Ok(content),
+                Err(e) => {
+                    tracing::warn!("AI provider {} failed: {}", provider.label, e);
+                    failures.push(format!("{}: {}", provider.label, e));
+                }
+            }
+        }
+
+        Err(all_providers_failed_error(&failures))
     }
 
     /// Pulls the first JSON object out of a model response, tolerating
@@ -811,9 +871,10 @@ pub fn create_ocr_provider() -> Result<Box<dyn OcrProvider>, AppError> {
     build_ocr_provider(provider_type)
 }
 
-/// Maximum number of OCR processing attempts before a receipt is
-/// permanently marked as failed.
-const MAX_OCR_ATTEMPTS: i32 = 3;
+/// Default maximum number of OCR processing attempts before a receipt is
+/// permanently marked as failed. Admin-editable via the `max_ocr_attempts`
+/// app setting.
+const DEFAULT_MAX_OCR_ATTEMPTS: i32 = 3;
 
 /// Processes a receipt through the OCR pipeline.
 ///
@@ -835,6 +896,12 @@ pub async fn process_receipt(
         .await?
         .ok_or(AppError::NotFound)?;
 
+    // The attempt cap is admin-editable via the app settings.
+    let max_attempts = app_settings_service::get_i64(pool, "max_ocr_attempts")
+        .await
+        .map(|value| value as i32)
+        .unwrap_or(DEFAULT_MAX_OCR_ATTEMPTS);
+
     // Check if already processed (only allow pending or failed to be reprocessed)
     if receipt.status != "pending" && receipt.status != "failed" {
         return Err(AppError::Validation(std::collections::BTreeMap::from([(
@@ -844,12 +911,12 @@ pub async fn process_receipt(
     }
 
     // Terminal failed state: no more retries allowed
-    if receipt.status == "failed" && receipt.ocr_attempts >= MAX_OCR_ATTEMPTS {
+    if receipt.status == "failed" && receipt.ocr_attempts >= max_attempts {
         return Err(AppError::Validation(std::collections::BTreeMap::from([(
             "receipt".to_string(),
             vec![format!(
                 "OCR processing has failed {} times. No more retries allowed.",
-                MAX_OCR_ATTEMPTS
+                max_attempts
             )],
         )])));
     }
@@ -1524,6 +1591,16 @@ mod tests {
         assert_eq!(receipt.currency.as_deref(), Some("PHP"));
         assert_eq!(receipt.items.len(), 1);
         assert_eq!(receipt.items[0].name, "Rice");
+    }
+
+    #[test]
+    fn extracted_receipt_serializes_date_as_iso_string() {
+        let receipt = ExtractedReceipt {
+            date: Some(Date::from_calendar_date(2026, time::Month::December, 10).unwrap()),
+            ..Default::default()
+        };
+        let value = serde_json::to_value(&receipt).expect("serialize extracted receipt");
+        assert_eq!(value["date"], serde_json::json!("2026-12-10"));
     }
 
     #[test]
